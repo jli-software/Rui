@@ -6,6 +6,27 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.0-alpha.1] — 2026-12-08 (branch `gpui`, not released)
+
+Stage 0 of the GPUI rebuild: prototype and measurements. Details and numbers
+in [`docs/gpui-prototype.md`](docs/gpui-prototype.md). The Tauri version
+0.6.x on `main` stays the released one.
+
+### Added
+- Cargo workspace with `core/` (file I/O and encoding, no GUI) and `app/`
+  (GPUI window via `gpui-kit` 0.13). `src-tauri/` is not part of it.
+- `rui <file>` opens one file with line numbers and highlighting for Rust,
+  Markdown, Bash and JSON; `Cmd+S` / `Ctrl+S` saves with the original
+  encoding, BOM and line ending.
+- Vim spike behind `RUI_VIM=1` and measurement hooks (`RUI_MEASURE`,
+  `RUI_QUIT`, `RUI_SCROLL`).
+- Headless UI tests: Vim spike, save round trip, no Alt+character shortcut on
+  macOS.
+
+### Changed
+- Valid UTF-8 is recognised without the statistical detector. A 50 MB file
+  now decodes in ~0.1 s instead of ~3.5 s; pure ASCII files count as UTF-8.
+
 ### Planned
 - Make keyboard shortcuts configurable, not just discoverable
 - Reorder tabs and add context actions such as “Close Others” and “Close to the Right”

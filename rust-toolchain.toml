@@ -1,0 +1,4 @@
+[toolchain]
+# gpui-kit braucht neuere Sprachfeatures (wie CDM3 0.8).
+channel = "1.100.1"
+components = ["clippy", "rustfmt"]

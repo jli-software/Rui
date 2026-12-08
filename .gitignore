@@ -34,3 +34,6 @@ release/
 CLAUDE.md
 AGENTS.md
 .claude/
+
+# Cargo-Workspace (GPUI-Neubau)
+/target/

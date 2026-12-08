@@ -1,0 +1,17 @@
+[package]
+name = "rui-core"
+description = "Rui core: file I/O and encoding, without GUI"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+sha2 = "0.10"
+# Encoding-Erkennung: chardetng rät, encoding_rs dekodiert/kodiert.
+encoding_rs = "0.8"
+chardetng = "0.1"
+tempfile = "3"
+
+[target."cfg(windows)".dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }

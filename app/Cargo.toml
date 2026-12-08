@@ -1,0 +1,25 @@
+[package]
+name = "rui"
+description = "A fast, simple text editor"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "rui"
+path = "src/main.rs"
+
+[dependencies]
+rui-core = { path = "../core" }
+# GPUI über gpui-kit (Apache-2.0), wie CDM3 0.8. Kein Code aus Zeds
+# GPL-`editor`-Crate.
+gpui-kit = { version = "0.13", features = [
+    "tree-sitter-rust",
+    "tree-sitter-markdown",
+    "tree-sitter-bash",
+] }
+
+[dev-dependencies]
+gpui-kit = { version = "0.13", features = ["test-support"] }
+tempfile = "3"
