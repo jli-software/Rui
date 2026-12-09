@@ -6,6 +6,9 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- README rewritten for 1.0: shorter, GPUI up front, current state only.
+
 ## [1.0.0] — 2026-12-09
 
 Rui rebuilt from scratch in Rust on GPUI: no WebView, one small binary,

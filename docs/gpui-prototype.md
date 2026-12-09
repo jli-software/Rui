@@ -1,5 +1,8 @@
 # Rui 1.0 – GPUI prototype (stage 0)
 
+> **Historical.** The measurements that led to Rui 1.0 on GPUI, taken before
+> the rewrite replaced Rui 0.6 (Tauri). Released as 1.0.0 on 2026-12-09.
+
 Status: `1.0.0-alpha.1`, branch `gpui`, measured 2026-12-08 on the Mac mini
 (M4 Pro, 24 GB, macOS 26, Swiss German layout). Release build
 (`lto = "thin"`, `opt-level = 3`).
