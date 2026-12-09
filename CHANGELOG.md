@@ -6,6 +6,36 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.0-alpha.2] — 2026-12-09 (branch `gpui`, not released)
+
+Stage 1, first half: theme foundation, languages, wrap, status bar.
+
+### Added
+- Theme model in `rui-core`: a theme is a small TOML file with the colour
+  roles of 0.6.x (`bg`, `surface`, `accent`, `keyword`, …) in a light and/or
+  dark variant (`core/themes/`). The app maps each palette onto gpui-kit's
+  JSON theme (UI and syntax) and loads it into gpui-kit's `ThemeRegistry`;
+  no colour is hard-coded in the app any more.
+- Sage light/dark with the exact colours of 0.6.x, following the system
+  appearance live.
+- Language detection by file name (`Makefile`, `.bashrc`, `PKGBUILD` …),
+  extension and shebang (`#!/usr/bin/env bash`, `pwsh`, `python3` …).
+- PowerShell highlighting via `tree-sitter-powershell` (MIT) with Rui's own
+  query: cmdlets, `-Parameters`, `$variables`, `[types]` and `-eq` operators
+  each in their own colour. Bash gets a more readable query as well.
+- Grammars for Markdown (code fences in their language, also ```` ```ps1 ````
+  or ```` ```zsh ````), Rust, Go, Python, JSON, YAML, TOML (also used for
+  INI), C#, JavaScript, TypeScript, HTML (also used for XML), Diff, Makefile.
+- Soft wrap, on by default; `Ctrl+Z` on macOS (Undo is `Cmd+Z`), `Alt+Z`
+  elsewhere. Files above 5 MB open without wrap.
+- Status bar in the theme: unsaved marker, file name, message, position,
+  language, encoding, line ending.
+
+### Changed
+- `.sql` opens as plain text: the SQL grammar alone added ~13 MB to the
+  binary. Binary now 28 MB (prototype 18 MB), mostly grammars (C# ~5 MB,
+  TypeScript ~3 MB).
+
 ## [1.0.0-alpha.1] — 2026-12-08 (branch `gpui`, not released)
 
 Stage 0 of the GPUI rebuild: prototype and measurements. Details and numbers

@@ -1,239 +1,28 @@
-//! Rui 1.0 – Prototyp (Etappe 0): ein Fenster, eine Datei, Messpunkte.
+//! Rui 1.0 – GPUI-Neubau: Start, Tastenbelegung, Messpunkte.
 
+mod languages;
+mod theme;
+mod view;
 mod vim;
 
 use std::path::PathBuf;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use gpui_kit::component::input::{Editor, EditorState, InputEvent, RopeExt as _};
+use gpui_kit::component::input::{EditorState, RopeExt as _};
 use gpui_kit::*;
-use rui_core::document::{self, Document, SavePrecondition};
 
-actions!(rui, [Save, Quit, ToggleVim]);
+pub(crate) use view::Rui;
+
+actions!(rui, [Save, Quit, ToggleVim, ToggleWrap]);
 
 /// Prozessstart (genauer: Beginn von `main`) für die Kaltstart-Messung.
-static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+pub(crate) static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
 
-fn epoch_ms() -> u128 {
+pub(crate) fn epoch_ms() -> u128 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis())
         .unwrap_or(0)
-}
-
-/// Sprache für das Highlighting aus der Dateiendung.
-fn language_for(path: Option<&PathBuf>) -> &'static str {
-    match path
-        .and_then(|p| p.extension())
-        .and_then(|e| e.to_str())
-        .map(|e| e.to_ascii_lowercase())
-        .as_deref()
-    {
-        Some("rs") => "rust",
-        Some("md" | "markdown") => "markdown",
-        Some("sh" | "bash" | "zsh") => "bash",
-        Some("json") => "json",
-        _ => "text",
-    }
-}
-
-struct Rui {
-    editor: Entity<EditorState>,
-    path: Option<PathBuf>,
-    doc: Option<Document>,
-    language: &'static str,
-    dirty: bool,
-    message: SharedString,
-    vim: Option<vim::Vim>,
-    measured: bool,
-    _subscriptions: [Subscription; 2],
-}
-
-impl Rui {
-    fn new(path: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let t0 = Instant::now();
-        let (doc, message) = match &path {
-            Some(p) if p.exists() => match document::open_file(p.to_string_lossy().into(), true) {
-                Ok(doc) => (Some(doc), SharedString::default()),
-                Err(e) => (None, e.into()),
-            },
-            _ => (None, SharedString::default()),
-        };
-        let read_ms = t0.elapsed().as_millis();
-        let language = language_for(path.as_ref());
-        let mut doc = doc;
-        // Den Text nicht doppelt halten: Er lebt ab hier im Rope des Editors.
-        let content = doc
-            .as_mut()
-            .map(|d| std::mem::take(&mut d.content))
-            .unwrap_or_default();
-        let t1 = Instant::now();
-        let editor = cx.new(|cx| {
-            EditorState::new(window, cx)
-                .language(language)
-                .line_number(true)
-                .folding(false)
-                .searchable(true)
-                .soft_wrap(false)
-                .default_value(content)
-        });
-        if std::env::var_os("RUI_MEASURE").is_some() {
-            eprintln!(
-                "measure read_decode_ms={read_ms} editor_state_ms={}",
-                t1.elapsed().as_millis()
-            );
-        }
-        editor.update(cx, |state, cx| state.focus(window, cx));
-        let subscription = cx.subscribe(&editor, |this: &mut Self, _, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::Change) {
-                this.dirty = true;
-            }
-            cx.notify();
-        });
-        let vim = std::env::var_os("RUI_VIM").map(|_| vim::Vim::default());
-        // Prototyp: ein Fenster. Mit mehreren Fenstern muss hier das
-        // Fenster verglichen werden, der Interceptor gilt app-weit.
-        let weak = cx.entity().downgrade();
-        let intercept = cx.intercept_keystrokes(move |event, window, cx| {
-            let _ = weak.update(cx, |this, cx| {
-                vim::Vim::on_keystroke(this, &event.keystroke, window, cx)
-            });
-        });
-        Self {
-            editor,
-            path,
-            doc,
-            language,
-            dirty: false,
-            message,
-            vim,
-            measured: false,
-            _subscriptions: [subscription, intercept],
-        }
-    }
-
-    fn save(&mut self, _: &Save, _window: &mut Window, cx: &mut Context<Self>) {
-        self.message = match self.write(cx) {
-            Ok(()) => "Gespeichert".into(),
-            Err(e) => e.into(),
-        };
-        cx.notify();
-    }
-
-    /// Speichert über `rui-core`: Encoding, BOM und Zeilenende der
-    /// Originaldatei bleiben erhalten, fremde Änderungen werden abgewiesen.
-    pub(crate) fn write(&mut self, cx: &App) -> Result<(), String> {
-        let Some(path) = self.path.clone() else {
-            return Err("Kein Dateiname (Speichern unter folgt in Etappe 1)".into());
-        };
-        let content = self.editor.read(cx).text().to_string();
-        let (encoding, bom, line_ending, precondition) = match &self.doc {
-            Some(d) => (
-                d.encoding.clone(),
-                d.bom,
-                d.line_ending,
-                SavePrecondition::Unchanged {
-                    version: d.version.clone(),
-                },
-            ),
-            None => (
-                "UTF-8".to_string(),
-                false,
-                document::LineEnding::platform_default(),
-                SavePrecondition::Missing,
-            ),
-        };
-        let outcome = document::save_file(
-            path.to_string_lossy().into(),
-            content.clone(),
-            encoding.clone(),
-            bom,
-            line_ending,
-            precondition,
-        )?;
-        self.doc = Some(Document {
-            path: Some(path.to_string_lossy().into()),
-            content: String::new(),
-            encoding,
-            bom,
-            line_ending,
-            read_only: false,
-            mtime_ms: outcome.mtime_ms,
-            version: outcome.version,
-        });
-        self.dirty = false;
-        Ok(())
-    }
-
-    fn status(&self, cx: &App) -> String {
-        let pos = self.editor.read(cx).cursor_position();
-        let name = self
-            .path
-            .as_ref()
-            .and_then(|p| p.file_name())
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "Unbenannt".into());
-        let (enc, ending) = match &self.doc {
-            Some(d) => (
-                format!("{}{}", d.encoding, if d.bom { " BOM" } else { "" }),
-                format!("{:?}", d.line_ending).to_uppercase(),
-            ),
-            None => ("UTF-8".into(), "LF".into()),
-        };
-        let vim = self
-            .vim
-            .as_ref()
-            .map(|v| format!("{}   ", v.label()))
-            .unwrap_or_default();
-        format!(
-            "{vim}{name}{}   Zeile {}, Spalte {}   {}   {enc}   {ending}   {}",
-            if self.dirty { " ●" } else { "" },
-            pos.line + 1,
-            pos.character + 1,
-            self.language,
-            self.message
-        )
-    }
-}
-
-impl Render for Rui {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if !self.measured && std::env::var_os("RUI_MEASURE").is_some() {
-            self.measured = true;
-            let editor = self.editor.clone();
-            window.on_next_frame(move |window, cx| {
-                let start = START.get().map(|s| s.elapsed().as_millis()).unwrap_or(0);
-                eprintln!(
-                    "measure first_frame_ms={start} first_frame_epoch_ms={}",
-                    epoch_ms()
-                );
-                if let Some(step) = std::env::var("RUI_SCROLL")
-                    .ok()
-                    .and_then(|v| v.parse().ok())
-                {
-                    scroll_bench(editor, step, window, cx);
-                } else if std::env::var_os("RUI_QUIT").is_some() {
-                    cx.quit();
-                }
-            });
-        }
-        let status = self.status(cx);
-        div()
-            .id("rui")
-            .key_context("Rui")
-            .size_full()
-            .flex()
-            .flex_col()
-            .on_action(cx.listener(Self::save))
-            .on_action(cx.listener(|_, _: &Quit, _, cx| cx.quit()))
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .child(Editor::new(&self.editor).bordered(false).h_full()),
-            )
-            .child(div().flex_none().px_3().py_1().text_xs().child(status))
-    }
 }
 
 /// Auf dem Mac mit Cmd, sonst mit Ctrl. Keine Alt+Buchstabe-Kürzel:
@@ -243,6 +32,9 @@ fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new(if mac { "cmd-s" } else { "ctrl-s" }, Save, Some("Rui")),
         KeyBinding::new(if mac { "cmd-q" } else { "ctrl-q" }, Quit, None),
+        // Zeilenumbruch: auf dem Mac Ctrl+Z (Rückgängig ist Cmd+Z, ⌥Z tippt
+        // ein Zeichen), sonst Alt+Z wie in 0.6.x.
+        KeyBinding::new(if mac { "ctrl-z" } else { "alt-z" }, ToggleWrap, Some("Rui")),
     ]);
 }
 
@@ -253,7 +45,7 @@ const BENCH_FRAMES: usize = 600;
 /// Scrollleiste. Gemessen wird die CPU-Zeit von `Window::draw` (Layout,
 /// Prepaint, Paint bis zur fertigen Szene), unabhängig von VSync: Auf einem
 /// gesperrten oder verdeckten Bildschirm liefert macOS keine Frames.
-fn scroll_bench(editor: Entity<EditorState>, step: f64, window: &mut Window, cx: &mut App) {
+pub(crate) fn scroll_bench(editor: Entity<EditorState>, step: f64, window: &mut Window, cx: &mut App) {
     window
         .spawn(cx, async move |cx| {
             let mut times = Vec::with_capacity(BENCH_FRAMES);
@@ -326,6 +118,8 @@ fn main() {
         .with_assets(gpui_kit::assets::Assets)
         .run(move |cx| {
             gpui_kit::init(cx);
+            languages::init();
+            theme::init(theme::DEFAULT_THEME, cx);
             bind_keys(cx);
             cx.on_window_closed(|cx, _| cx.quit()).detach();
             let title: SharedString = path
@@ -358,7 +152,8 @@ fn main() {
 mod tests {
     // Kein `use super::*`: der Glob aus `gpui_kit::*` brächte GPUIs
     // `test`-Makro mit und überdeckte Rusts `#[test]`.
-    use super::{Rui, bind_keys, document, vim};
+    use super::{Rui, bind_keys, languages, theme, vim};
+    use rui_core::document;
     use gpui_kit::{AppContext as _, Entity, TestAppContext, VisualTestContext};
     use std::path::PathBuf;
 
@@ -376,6 +171,8 @@ mod tests {
         std::fs::write(&path, text).unwrap();
         cx.update(|cx| {
             gpui_kit::init(cx);
+            languages::init();
+            theme::init(theme::DEFAULT_THEME, cx);
             bind_keys(cx);
         });
         let mut rui = None;
@@ -454,6 +251,36 @@ mod tests {
             std::fs::read(&path).unwrap(),
             b"Hoi Gr\xfcezi\r\nZ\xfcrich\r\n"
         );
+    }
+
+    #[gpui_kit::test]
+    fn sage_theme_ist_aktiv_und_folgt_hell_dunkel(cx: &mut TestAppContext) {
+        use gpui_kit::component::{ActiveTheme as _, Theme, ThemeMode};
+        let (_dir, _path, rui, cx) = open("# Titel\n", cx);
+        cx.update(|_, cx| {
+            Theme::change(ThemeMode::Light, None, cx);
+            assert_eq!(cx.theme().theme_name().as_ref(), "Sage Light");
+            assert_eq!(cx.theme().background, gpui_kit::rgb(0xf5f7f2).into());
+            Theme::change(ThemeMode::Dark, None, cx);
+            assert_eq!(cx.theme().theme_name().as_ref(), "Sage Dark");
+            assert_eq!(cx.theme().background, gpui_kit::rgb(0x1b211c).into());
+            // Syntaxfarben kommen aus derselben Palette.
+            assert_eq!(
+                cx.theme().highlight_theme.style.syntax.style("keyword").unwrap().color,
+                Some(gpui_kit::rgb(0xb3a3d1).into())
+            );
+            // probe.txt → Text, ohne Highlighting.
+            assert_eq!(rui.read(cx).language.name, "Text");
+        });
+    }
+
+    #[gpui_kit::test]
+    fn umbruch_umschalten(cx: &mut TestAppContext) {
+        let (_dir, _path, rui, cx) = open("eine Zeile\n", cx);
+        assert!(cx.update(|_, cx| rui.read(cx).wrap));
+        cx.simulate_keystrokes(if cfg!(target_os = "macos") { "ctrl-z" } else { "alt-z" });
+        assert!(cx.update(|_, cx| !rui.read(cx).wrap));
+        assert_eq!(text(&rui, cx), "eine Zeile\n", "Ctrl+Z darf nicht rückgängig machen");
     }
 
     /// Schweizer Mac-Tastatur: ⌥G = @, ⌥7 = |, ⌥5 = [ … Eine Bindung auf

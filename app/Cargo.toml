@@ -15,10 +15,25 @@ rui-core = { path = "../core" }
 # GPUI über gpui-kit (Apache-2.0), wie CDM3 0.8. Kein Code aus Zeds
 # GPL-`editor`-Crate.
 gpui-kit = { version = "0.13", features = [
-    "tree-sitter-rust",
-    "tree-sitter-markdown",
     "tree-sitter-bash",
+    "tree-sitter-csharp",
+    "tree-sitter-diff",
+    "tree-sitter-go",
+    "tree-sitter-html",
+    "tree-sitter-javascript",
+    "tree-sitter-make",
+    "tree-sitter-markdown",
+    "tree-sitter-python",
+    "tree-sitter-rust",
+    "tree-sitter-toml",
+    "tree-sitter-typescript",
+    "tree-sitter-yaml",
 ] }
+# Muss zur tree-sitter-Version von gpui-kit passen (0.13 → 0.27).
+tree-sitter = "0.27"
+# PowerShell-Grammatik (MIT), Abfrage in queries/powershell.scm.
+tree-sitter-powershell = "0.26"
+serde_json = "1"
 
 [dev-dependencies]
 gpui-kit = { version = "0.13", features = ["test-support"] }
