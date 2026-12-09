@@ -6,6 +6,31 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.0] — 2026-12-09
+
+Rui rebuilt from scratch in Rust on GPUI: no WebView, one small binary,
+starts almost instantly. It replaces Rui 0.6.x (Tauri). The alpha entries
+below list the details.
+
+### Highlights
+- GPU-drawn editor with tabs, syntax highlighting (PowerShell, Bash,
+  Markdown and more), find and replace, go to line, word wrap.
+- Always saved: notes save themselves, the session comes back after a
+  restart, unsaved text survives.
+- `Cmd/Ctrl+K` finds every command with its shortcut; Quick Open
+  (`Cmd/Ctrl+O`) finds files.
+- 11 theme families, light and dark, own themes as `.toml` files; settings
+  in the app.
+- One window: `rui file`, a double click or *Open with* opens a tab in the
+  running Rui; `rui .` searches a folder.
+- Installers for Windows (per-user setup, MSI for Intune), macOS (`.app`,
+  `.dmg`) and Linux (x86_64, aarch64) with `install.sh`; the `rui` terminal
+  command and file associations on all three.
+- Copy a file's path from the status bar, show it in Finder / Explorer.
+
+### Not yet
+- Vim mode (after 1.0), code signing, auto-update, Intel Macs.
+
 ## [1.0.0-alpha.11] — 2026-12-09 (`main`, not released)
 
 The GPUI version is now on `main`; Rui 0.6.x (Tauri) is replaced.
