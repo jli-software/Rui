@@ -39,12 +39,21 @@ sys-locale = "0.3"
 dirs = "6"
 # Nur für `--features screenshot`: PNG speichern.
 image = { version = "0.25", default-features = false, features = ["png"], optional = true }
-anyhow = { version = "1", optional = true }
+anyhow = "1"
+async-channel = "2"
 
 [features]
 # Bildschirmfotos ohne Bildschirm: rendert das Fenster direkt in eine
 # Textur (`RUI_SCREENSHOT=bild.png`), auch bei gesperrtem Mac.
-screenshot = ["gpui-kit/test-support", "dep:image", "dep:anyhow"]
+screenshot = ["gpui-kit/test-support", "dep:image"]
+
+[target."cfg(unix)".dependencies]
+# setsid(): `rui datei` aus dem Terminal löst sich von der Shell.
+libc = "0.2"
+
+[target."cfg(windows)".dependencies]
+# AttachConsole(): `rui --version` schreibt in die Konsole des Aufrufers.
+windows-sys = { version = "0.61", features = ["Win32_System_Console"] }
 
 [dev-dependencies]
 gpui-kit = { version = "0.13", features = ["test-support"] }

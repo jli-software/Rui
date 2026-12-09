@@ -240,6 +240,39 @@ pub static COMMANDS: &[Command] = &[
     },
     Command {
         label: Text {
+            en: "Install terminal command `rui`",
+            de: "Terminal-Befehl `rui` einrichten",
+        },
+        keywords: &["terminal", "shell", "cli", "path", "befehl", "command", "kommandozeile"],
+        mac: &[],
+        other: &[],
+        run: rui!(InstallCli),
+    },
+    Command {
+        label: Text {
+            en: "Remove terminal command `rui`",
+            de: "Terminal-Befehl `rui` entfernen",
+        },
+        keywords: &["terminal", "shell", "cli", "path", "befehl", "command", "uninstall"],
+        mac: &[],
+        other: &[],
+        run: rui!(UninstallCli),
+    },
+    Command {
+        label: Text {
+            en: "Make Rui the default app for text files …",
+            de: "Rui als Standard-Programm für Textdateien …",
+        },
+        keywords: &[
+            "default", "standard", "öffnen mit", "open with", "dateitypen", "file types",
+            "zuordnung", "association", "ps1", "txt", "md",
+        ],
+        mac: &[],
+        other: &[],
+        run: rui!(DefaultApp),
+    },
+    Command {
+        label: Text {
             en: "Undo",
             de: "Rückgängig",
         },

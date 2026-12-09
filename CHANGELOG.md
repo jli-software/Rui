@@ -6,6 +6,31 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.0-alpha.7] — 2026-12-09 (branch `gpui`, not released)
+
+Stage 5, first part: one Rui, and `rui` in the terminal.
+
+### Added
+- Single instance: when Rui is already running, `rui file.txt` or a double
+  click in the file manager opens a tab in the running window instead of a
+  second window; an open file jumps to its tab. Several files selected in
+  the file manager at once also end up in one window. The second process
+  hands its paths over a local socket (macOS `$TMPDIR`, Linux
+  `$XDG_RUNTIME_DIR`, Windows named pipe) and exits.
+- Command line: `rui FILE...`, `rui FOLDER` (Quick Open over that folder;
+  `Cmd/Ctrl+O` keeps searching it afterwards), `rui --version`,
+  `rui --help`, `rui --foreground`. Started from a terminal, Rui detaches
+  and gives the shell back at once.
+- macOS: files opened with Rui in the Finder arrive as tabs too.
+- `Cmd/Ctrl+K` → "Install terminal command `rui`" / "Remove …": on macOS
+  and Linux a symlink `~/.local/bin/rui`, on Windows the folder of
+  `rui.exe` in the user `PATH` (for the portable binary; the installers
+  do this themselves). On macOS the very first start of `Rui.app` from an
+  Applications folder sets it up by itself.
+- `Cmd/Ctrl+K` → "Make Rui the default app …": Linux registers
+  `rui.desktop` (with icon) under "Open with", Windows opens the default
+  apps settings, macOS shows the Finder steps.
+
 ## [1.0.0-alpha.6] — 2026-12-09 (branch `gpui`, not released)
 
 Stage 3, second half: settings dialog, English/German, window frame,

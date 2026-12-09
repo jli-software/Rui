@@ -75,6 +75,8 @@ pub struct Rui {
     /// Offener „Gehe zu Zeile“-Dialog.
     pub(crate) go_to_line: Option<Subscription>,
     pub(crate) renaming: Option<Renaming>,
+    /// Ordner aus `rui ORDNER`: Quick Open sucht ab dann auch dort.
+    pub(crate) folder: Option<PathBuf>,
     /// Gedrosseltes Schreiben der Sitzung.
     pub(crate) session_save: Option<Task<()>>,
     /// Zuletzt gesetzter Fenstertitel.
@@ -126,6 +128,7 @@ impl Rui {
             quitting: false,
             go_to_line: None,
             renaming: None,
+            folder: None,
             session_save: None,
             title: String::new(),
             measured: false,
@@ -138,7 +141,12 @@ impl Rui {
             )
             .into();
         }
+        let first_start = !this.paths.session_file().exists();
         this.restore_session(window, cx);
+        #[cfg(target_os = "macos")]
+        this.auto_install_cli(first_start);
+        #[cfg(not(target_os = "macos"))]
+        let _ = first_start;
         for path in open {
             this.open_path(path, window, cx);
         }
@@ -640,6 +648,9 @@ impl Render for Rui {
             .on_action(cx.listener(Self::on_go_to_line))
             .on_action(cx.listener(Self::on_quit))
             .on_action(cx.listener(Self::toggle_wrap))
+            .on_action(cx.listener(Self::on_install_cli))
+            .on_action(cx.listener(Self::on_uninstall_cli))
+            .on_action(cx.listener(Self::on_default_app))
             .when(
                 crate::decoration::draws_title_bar(self.frame, window),
                 |d| d.child(self.render_title_bar(cx)),

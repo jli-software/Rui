@@ -21,6 +21,9 @@ serde_json = "1"
 dirs = "6"
 # Notiznamen in Lokalzeit.
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+interprocess = "2"
 
 [target."cfg(windows)".dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_UI_WindowsAndMessaging"] }
+# Benutzer-`PATH` lesen und schreiben (`rui` im Terminal ohne Installer).
+winreg = "0.56"

@@ -7,6 +7,7 @@ mod commands;
 mod decoration;
 mod files;
 mod i18n;
+mod instance;
 mod languages;
 mod palette;
 mod prefs;
@@ -23,6 +24,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use gpui_kit::component::input::{EditorState, RopeExt as _};
 use gpui_kit::*;
+use rui_core::cli;
 use rui_core::session::Paths;
 
 pub(crate) use commands::bind_keys;
@@ -46,7 +48,10 @@ actions!(
         ToggleVim,
         ToggleWrap,
         SelectTheme,
-        OpenSettings
+        OpenSettings,
+        InstallCli,
+        UninstallCli,
+        DefaultApp
     ]
 );
 
@@ -141,45 +146,93 @@ pub(crate) fn scroll_bench(
 
 fn main() {
     START.get_or_init(Instant::now);
-    let open: Vec<PathBuf> = std::env::args_os()
-        .skip(1)
-        .map(PathBuf::from)
-        .map(|p| std::path::absolute(&p).unwrap_or(p))
-        .collect();
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let (open, foreground) = match cli::parse(std::env::args_os().skip(1), &cwd) {
+        cli::Command::Run { paths, foreground } => (paths, foreground),
+        cli::Command::Help => return instance::print(cli::HELP),
+        cli::Command::Version => {
+            return instance::print(&format!("rui {}", env!("CARGO_PKG_VERSION")));
+        }
+        cli::Command::Error(e) => {
+            instance::print(&format!("rui: {e}\n\n{}", cli::HELP));
+            std::process::exit(2);
+        }
+    };
     let paths = user_paths();
 
-    gpui_kit::application()
-        .with_assets(gpui_kit::assets::Assets)
-        .run(move |cx| {
-            gpui_kit::init(cx);
-            languages::init();
-            settings::init(paths.settings_file(), cx);
-            theme::init(paths.themes_dir(), cx);
-            bind_keys(cx);
-            cx.on_window_closed(|cx, _| cx.quit()).detach();
-            let frame = decoration::resolve(settings::get(cx).decoration);
-            let options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-                    None,
-                    size(px(1000.), px(700.)),
-                    cx,
-                ))),
-                window_min_size: Some(size(px(360.), px(240.))),
-                ..decoration::window_options(frame)
-            };
-            let opened = gpui_kit::open_window(options, cx, move |window, cx| {
-                cx.new(|cx| Rui::new(paths, open, window, cx).with_frame(frame))
-            });
-            #[cfg(feature = "screenshot")]
-            if let Some(target) = std::env::var_os("RUI_SCREENSHOT") {
-                screenshot::after_open(opened, PathBuf::from(target), cx);
-            } else {
-                opened.detach_and_log_err(cx);
-            }
-            #[cfg(not(feature = "screenshot"))]
-            opened.detach_and_log_err(cx);
-            cx.activate(true);
+    // Läuft Rui schon, bekommt es die Pfade, und dieser Prozess ist fertig.
+    let request = rui_core::instance::Request {
+        paths: open.clone(),
+    };
+    let mut server = None;
+    if instance::enabled() {
+        if !foreground && rui_core::instance::forward(&paths.config_dir, &request).unwrap_or(false)
+        {
+            return;
+        }
+        if !foreground && instance::detach() {
+            return;
+        }
+        match rui_core::instance::start(&paths.config_dir, &request) {
+            rui_core::instance::Start::Forwarded => return,
+            rui_core::instance::Start::Primary(s) => server = Some(s),
+            rui_core::instance::Start::Alone(e) => eprintln!("rui: single instance off: {e}"),
+        }
+    }
+    let (requests_tx, requests) = async_channel::unbounded();
+    if let Some(server) = server {
+        let tx = requests_tx.clone();
+        server.serve(move |request| {
+            let _ = tx.send_blocking(request);
         });
+    }
+    // Dateien öffnen sich beim Start direkt als Tab, ein Ordner danach als
+    // Quick Open (dafür muss das Fenster stehen).
+    let (folders, files): (Vec<PathBuf>, Vec<PathBuf>) = open.into_iter().partition(|p| p.is_dir());
+    if !folders.is_empty() {
+        let _ = requests_tx.try_send(rui_core::instance::Request { paths: folders });
+    }
+
+    let app = gpui_kit::application().with_assets(gpui_kit::assets::Assets);
+    // macOS: Im Finder mit Rui geöffnete Dateien kommen als URL, beim
+    // Start wie bei laufendem Rui.
+    let tx = requests_tx.clone();
+    app.on_open_urls(move |urls| {
+        let paths = urls
+            .iter()
+            .filter_map(|u| cli::path_from_file_url(u))
+            .collect();
+        let _ = tx.try_send(rui_core::instance::Request { paths });
+    });
+    app.run(move |cx| {
+        gpui_kit::init(cx);
+        languages::init();
+        settings::init(paths.settings_file(), cx);
+        theme::init(paths.themes_dir(), cx);
+        bind_keys(cx);
+        cx.on_window_closed(|cx, _| cx.quit()).detach();
+        let frame = decoration::resolve(settings::get(cx).decoration);
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                None,
+                size(px(1000.), px(700.)),
+                cx,
+            ))),
+            window_min_size: Some(size(px(360.), px(240.))),
+            ..decoration::window_options(frame)
+        };
+        let opened = gpui_kit::open_window(options, cx, move |window, cx| {
+            cx.new(|cx| Rui::new(paths, files, window, cx).with_frame(frame))
+        });
+        #[cfg(feature = "screenshot")]
+        if let Some(target) = std::env::var_os("RUI_SCREENSHOT") {
+            screenshot::after_open(opened, PathBuf::from(target), cx);
+            cx.activate(true);
+            return;
+        }
+        instance::serve(opened, requests, cx);
+        cx.activate(true);
+    });
 }
 
 /// Ablageorte des Benutzers. Bildschirmfotos laufen in einem leeren
@@ -689,6 +742,44 @@ mod tests {
             assert_eq!(r.active, 0);
             assert!(r.renaming.is_some());
         });
+    }
+
+    #[gpui_kit::test]
+    fn weiterer_start_oeffnet_tab_und_ordner_im_laufenden_fenster(cx: &mut TestAppContext) {
+        use rui_core::instance::Request;
+        let dir = tempfile::tempdir().unwrap();
+        let projekt = dir.path().join("projekt");
+        std::fs::create_dir_all(&projekt).unwrap();
+        std::fs::write(projekt.join("deploy.ps1"), "Get-Item\n").unwrap();
+        let a = dir.path().join("a.txt");
+        std::fs::write(&a, "A\n").unwrap();
+        setup(cx);
+        let (rui, cx) = window(dir.path(), vec![a.clone()], cx);
+
+        // `rui a.txt` bei offenem a.txt: kein zweiter Tab.
+        let request = |paths: Vec<PathBuf>| Request { paths };
+        cx.update(|window, cx| {
+            rui.update(cx, |this, cx| {
+                this.open_request(request(vec![a.clone()]), window, cx)
+            })
+        });
+        assert_eq!(tab_count(&rui, cx), 1);
+
+        // `rui projekt`: Quick Open nur über diesen Ordner.
+        cx.update(|window, cx| {
+            rui.update(cx, |this, cx| {
+                this.open_request(request(vec![projekt.clone()]), window, cx)
+            })
+        });
+        cx.run_until_parked();
+        assert!(has_dialog(cx));
+        cx.simulate_input("depl");
+        cx.run_until_parked();
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert_eq!(text(&rui, cx), "Get-Item\n");
+        assert_eq!(tab_count(&rui, cx), 2);
+        assert_eq!(cx.update(|_, cx| rui.read(cx).folder.clone()), Some(projekt));
     }
 
     #[gpui_kit::test]

@@ -122,10 +122,32 @@ impl Rui {
         if window.has_active_dialog(cx) {
             return;
         }
-        let mut folders = vec![self.paths.notes_dir.clone()];
-        if let Some(dir) = self.tab().path.as_ref().and_then(|p| p.parent()) {
-            folders.push(dir.to_path_buf());
-        }
+        self.quick_open(None, window, cx);
+    }
+
+    /// Quick Open über Notizen-Ordner, Ordner der offenen Datei und den
+    /// Ordner aus `rui ORDNER`. Mit `folder` (gerade `rui ORDNER`
+    /// aufgerufen) nur über diesen Ordner, der ab dann dazugehört.
+    pub(crate) fn quick_open(
+        &mut self,
+        folder: Option<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let folders = match folder {
+            Some(folder) => {
+                self.folder = Some(folder.clone());
+                vec![folder]
+            }
+            None => {
+                let mut folders = vec![self.paths.notes_dir.clone()];
+                if let Some(dir) = self.tab().path.as_ref().and_then(|p| p.parent()) {
+                    folders.push(dir.to_path_buf());
+                }
+                folders.extend(self.folder.clone());
+                folders
+            }
+        };
         let rui = cx.entity().downgrade();
         let view = cx.new(|cx| QuickOpenView::new(folders, rui, window, cx));
         let focus = std::cell::Cell::new(true);
