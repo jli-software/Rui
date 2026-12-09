@@ -24,6 +24,12 @@ Stage 5, third part: the Tauri version leaves the branch.
 - `scripts/install-from-source.sh` builds and installs on macOS and Linux
   through the same `install.sh` as the release.
 
+### Fixed
+- macOS: `rui file` finds the running Rui even when the terminal sets its
+  own `TMPDIR` (tmux, Nix); the socket lives in the system's per-user
+  temp folder.
+- Windows: the instance lock file is opened without truncating it.
+
 ## [1.0.0-alpha.8] — 2026-12-09 (branch `gpui`, not released)
 
 Stage 5, second part: installers for all three platforms.
