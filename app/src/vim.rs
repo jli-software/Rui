@@ -11,6 +11,7 @@ use gpui_kit::component::input::{EditorState, Point, RopeExt as _};
 use gpui_kit::*;
 
 use crate::Rui;
+use crate::i18n::t;
 
 #[derive(Default, Clone, PartialEq, Eq)]
 pub enum Mode {
@@ -120,20 +121,27 @@ impl Rui {
         match cmd {
             "w" => {
                 self.message = match self.write(cx) {
-                    Ok(()) => "Gespeichert".into(),
-                    Err(e) => e.into(),
+                    Ok(()) => t("Saved", "Gespeichert").into(),
+                    Err(e) => crate::i18n::error(e).into(),
                 }
             }
             "q" if self.tab().dirty && !self.saves_itself(self.active) => {
-                self.message = "Ungespeicherte Änderungen (:q! verwirft sie)".into()
+                self.message = t(
+                    "Unsaved changes (:q! discards them)",
+                    "Ungespeicherte Änderungen (:q! verwirft sie)",
+                )
+                .into()
             }
             "q" => self.close_tab(id, window, cx),
             "q!" => self.remove_tab(id, window, cx),
             "wq" | "x" => match self.write(cx) {
                 Ok(()) => self.remove_tab(id, window, cx),
-                Err(e) => self.message = e.into(),
+                Err(e) => self.message = crate::i18n::error(e).into(),
             },
-            other => self.message = format!("Unbekannter Befehl: {other}").into(),
+            other => {
+                self.message =
+                    format!("{}: {other}", t("Unknown command", "Unbekannter Befehl")).into()
+            }
         }
     }
 
@@ -150,7 +158,11 @@ impl Rui {
                 self.tab_mut().dirty = true;
                 self.autosave_now(id, cx)
             }
-            None => Err("Kein Dateiname – Speichern unter".into()),
+            None => Err(t(
+                "No file name – use Save As",
+                "Kein Dateiname – Speichern unter",
+            )
+            .into()),
         }
     }
 }

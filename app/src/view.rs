@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use gpui_kit::component::input::{Editor, EditorState, Input, InputState};
+use gpui_kit::component::input::{Editor, EditorState, GutterStyle, Input, InputState};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -14,7 +14,11 @@ use rui_core::session::Paths;
 
 use crate::i18n::t;
 use crate::settings::AppSettings;
-use crate::{START, ToggleWrap, epoch_ms, scroll_bench, theme, vim};
+use crate::{
+    OpenSettings, START, SelectTheme, ShowSearch, ToggleWrap, epoch_ms, scroll_bench, theme, vim,
+};
+use gpui_kit::component::IconName;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use rui_core::settings::Settings;
 
 /// Ab dieser Grösse startet eine Datei ohne Zeilenumbruch: Der Umbruch
@@ -44,7 +48,7 @@ impl Tab {
             .as_ref()
             .and_then(|p| p.file_name())
             .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "Unbenannt".into())
+            .unwrap_or_else(|| t("Untitled", "Unbenannt").into())
     }
 }
 
@@ -62,6 +66,8 @@ pub struct Rui {
     pub(crate) paths: Paths,
     /// Die Einstellungen, die zuletzt auf die Tabs angewendet wurden.
     applied: Settings,
+    /// Fensterrahmen, wie beim Start aufgelöst.
+    frame: crate::decoration::Resolved,
     pub(crate) message: SharedString,
     pub(crate) vim: Option<vim::Vim>,
     /// Beenden ist bestätigt: Das Schliessen des Fensters nicht mehr aufhalten.
@@ -114,6 +120,7 @@ impl Rui {
             next_id: 1,
             paths,
             applied: crate::settings::get(cx).clone(),
+            frame: crate::decoration::resolve(rui_core::settings::Decoration::Native),
             message: SharedString::default(),
             vim,
             quitting: false,
@@ -140,6 +147,12 @@ impl Rui {
         }
         this.focus_active(window, cx);
         this
+    }
+
+    /// Setzt den Fensterrahmen, mit dem das Fenster geöffnet wurde.
+    pub fn with_frame(mut self, frame: crate::decoration::Resolved) -> Self {
+        self.frame = frame;
+        self
     }
 
     pub(crate) fn tab(&self) -> &Tab {
@@ -377,10 +390,14 @@ impl Rui {
             )
     }
 
+    /// Statusleiste wie 0.6.x: links Vim-Modus und Meldungen, rechts Datei,
+    /// Zeilen, Position, Sprache, Encoding, Zeilenende und drei Knöpfe.
     fn render_status(&self, cx: &App) -> impl IntoElement {
         let theme = cx.theme();
         let tab = self.tab();
-        let pos = tab.editor.read(cx).cursor_position();
+        let state = tab.editor.read(cx);
+        let pos = state.cursor_position();
+        let lines = gpui_kit::component::input::RopeExt::lines_len(state.text());
         let (encoding, ending) = match &tab.doc {
             Some(d) => (
                 format!("{}{}", d.encoding, if d.bom { " BOM" } else { "" }),
@@ -393,6 +410,7 @@ impl Rui {
         };
         let item = |text: String| div().flex_none().child(text);
         let left = h_row()
+            .flex_1()
             .min_w_0()
             .overflow_hidden()
             .when_some(self.vim.as_ref(), |row, vim| {
@@ -408,47 +426,95 @@ impl Rui {
             })
             .child(
                 div()
-                    .flex_none()
-                    .w(px(10.))
-                    .text_color(theme.primary)
-                    .child(if tab.dirty { "●" } else { "" }),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .max_w(px(260.))
-                    .overflow_hidden()
-                    .text_ellipsis()
-                    .text_color(if tab.dirty {
-                        theme.primary
-                    } else {
-                        theme.foreground
-                    })
-                    .child(tab.file_name()),
-            )
-            .child(
-                div()
                     .min_w_0()
                     .overflow_hidden()
                     .text_ellipsis()
                     .child(self.message.clone()),
             );
+        let file = h_row()
+            .flex_none()
+            .gap_1()
+            .max_w(px(260.))
+            .text_color(if tab.dirty {
+                theme.primary
+            } else {
+                theme.foreground
+            })
+            .when(tab.dirty, |row| row.child("●"))
+            .child(
+                div()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .child(tab.file_name()),
+            );
+        let button = |id: &'static str,
+                      icon: IconName,
+                      tip: &'static str,
+                      action: fn() -> Box<dyn Action>| {
+            div().debug_selector(move || id.into()).child(
+                Button::new(id)
+                    .ghost()
+                    .xsmall()
+                    .icon(icon)
+                    .tooltip(tip)
+                    .on_click(move |_, window, cx| window.dispatch_action(action(), cx)),
+            )
+        };
         let right = h_row()
             .flex_none()
+            .gap_3()
+            .child(file)
+            .child(item(match crate::i18n::get() {
+                crate::i18n::Lang::En if lines == 1 => "1 line".to_string(),
+                crate::i18n::Lang::En => format!("{lines} lines"),
+                crate::i18n::Lang::De if lines == 1 => "1 Zeile".to_string(),
+                crate::i18n::Lang::De => format!("{lines} Zeilen"),
+            }))
             .child(item(format!(
-                "Zeile {}, Spalte {}",
+                "{} {}, {} {}",
+                t("Ln", "Zeile"),
                 pos.line + 1,
+                t("Col", "Spalte"),
                 pos.character + 1
             )))
             .child(item(tab.language.name.to_string()))
             .child(item(encoding))
             .child(item(ending))
-            .when(!tab.wrap, |row| row.child(item("Kein Umbruch".into())));
+            .when(!tab.wrap, |row| {
+                row.child(item(t("No wrap", "Kein Umbruch").into()))
+            })
+            .child(
+                h_row()
+                    .flex_none()
+                    .gap_0p5()
+                    .pl_2()
+                    .border_l_1()
+                    .border_color(theme.border)
+                    .child(button(
+                        "status-search",
+                        IconName::Search,
+                        t("Commands and shortcuts", "Befehle und Kürzel"),
+                        || Box::new(ShowSearch),
+                    ))
+                    .child(button(
+                        "status-theme",
+                        IconName::Palette,
+                        t("Choose theme", "Theme wählen"),
+                        || Box::new(SelectTheme),
+                    ))
+                    .child(button(
+                        "status-settings",
+                        IconName::Settings,
+                        t("Settings", "Einstellungen"),
+                        || Box::new(OpenSettings),
+                    )),
+            );
         h_row()
             .flex_none()
-            .justify_between()
             .h(px(26.))
-            .px_3()
+            .pl_3()
+            .pr_1()
             .gap_3()
             .border_t_1()
             .border_color(theme.status_bar_border)
@@ -462,6 +528,33 @@ impl Rui {
 }
 
 impl Rui {
+    /// Ruis eigene Titelleiste (Windows, oder auf Wunsch): Dateiname mittig,
+    /// Fensterknöpfe von gpui-kit. Schliessen läuft über `should_close`.
+    fn render_title_bar(&self, cx: &App) -> impl IntoElement {
+        let theme = cx.theme();
+        let tab = self.tab();
+        gpui_kit::component::TitleBar::new()
+            .bg(theme.title_bar)
+            .border_color(theme.title_bar_border)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .justify_center()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .whitespace_nowrap()
+                    .child(format!(
+                        "{}{} – Rui",
+                        if tab.dirty { "● " } else { "" },
+                        tab.file_name()
+                    )),
+            )
+    }
+
     /// Der Editor des aktiven Tabs mit Schrift und Grösse aus den
     /// Einstellungen.
     fn render_editor(&self, cx: &App) -> impl IntoElement {
@@ -469,6 +562,12 @@ impl Rui {
         Editor::new(self.editor())
             .bordered(false)
             .h_full()
+            // Luft wie in 0.6.x: Zeilennummern mit Abstand zum Text,
+            // etwas höhere Zeilen, ein Rand oben.
+            .gutter_style(GutterStyle::default().with_gap(px(14.)))
+            .line_height(relative(1.6))
+            .pt_1p5()
+            .pl_1()
             .text_size(px(prefs.font_size))
             .when(!prefs.font_family.trim().is_empty(), |e| {
                 e.font_family(SharedString::from(prefs.font_family.trim().to_string()))
@@ -530,6 +629,7 @@ impl Render for Rui {
             .on_action(cx.listener(Self::on_quick_open))
             .on_action(cx.listener(Self::on_show_search))
             .on_action(cx.listener(Self::on_select_theme))
+            .on_action(cx.listener(Self::on_open_settings))
             .on_action(cx.listener(Self::on_save))
             .on_action(cx.listener(Self::on_save_as))
             .on_action(cx.listener(Self::on_close_tab))
@@ -540,6 +640,10 @@ impl Render for Rui {
             .on_action(cx.listener(Self::on_go_to_line))
             .on_action(cx.listener(Self::on_quit))
             .on_action(cx.listener(Self::toggle_wrap))
+            .when(
+                crate::decoration::draws_title_bar(self.frame, window),
+                |d| d.child(self.render_title_bar(cx)),
+            )
             .when(show_tabs, |d| d.child(self.render_tabs(cx)))
             .child(div().flex_1().min_h_0().child(self.render_editor(cx)))
             .child(self.render_status(cx))

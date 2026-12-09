@@ -6,6 +6,35 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.0-alpha.6] — 2026-12-09 (branch `gpui`, not released)
+
+Stage 3, second half: settings dialog, English/German, window frame,
+0.6.x look. Stage 3 is complete.
+
+### Added
+- Settings dialog: `Cmd/Ctrl+I` (on macOS also `Cmd+,`), the gear in the
+  status bar or `Cmd/Ctrl+K`. Pages Appearance (theme, light/dark/system,
+  font, font size, line numbers, word wrap), Typing (tab width, spaces),
+  Notes (folder via system dialog, `.md`/`.txt`) and General (language,
+  window frame, open `settings.toml`, show the theme folder). With search.
+  Every change applies and is saved at once.
+- English and German interface, following the system language by default.
+  Error codes from the core (`LARGE_FILE`, `ENCODING_UNREPRESENTABLE`, …)
+  now show as sentences instead of codes.
+- Window frame per platform, rules from 0.6.x: macOS system title bar,
+  Windows Rui's own title bar with window buttons, Linux tiling compositors
+  (Hyprland, Sway, Omarchy) no frame, other Linux desktops the system
+  title bar – or Rui's own if the compositor refuses (GNOME on Wayland).
+  `RUI_DECORATION=native|custom|none` and the setting override it; changes
+  take effect after a restart.
+
+### Changed
+- Look closer to 0.6.x: status bar right-aligned with file, line count,
+  position, language, encoding, line ending and buttons for search, theme
+  and settings; messages on the left. Line numbers have room to breathe,
+  rows are a little taller, a small margin above the first line.
+- Screenshot mode: `RUI_SHOT_ACTION=theme|settings`.
+
 ## [1.0.0-alpha.5] — 2026-12-09 (branch `gpui`, not released)
 
 Stage 3, first half: themes and settings file.

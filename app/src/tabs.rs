@@ -23,6 +23,7 @@ use rui_core::document::{self, Document, SavePrecondition};
 use rui_core::language;
 use rui_core::session::{Session, TabSession};
 
+use crate::i18n::t;
 use crate::view::{Renaming, Rui, Tab, WRAP_LIMIT_BYTES};
 use crate::{ActivateTab, CloseTab, NextTab, PrevTab, RenameTab};
 
@@ -153,7 +154,7 @@ impl Rui {
             match read(&path) {
                 Ok((doc, content)) => (Some(doc), content),
                 Err(e) => {
-                    self.message = e.into();
+                    self.message = crate::i18n::error(e).into();
                     cx.notify();
                     return;
                 }
@@ -249,7 +250,7 @@ impl Rui {
             && self.tabs[ix].dirty
             && let Err(e) = self.autosave_now(id, cx)
         {
-            self.message = e.into();
+            self.message = crate::i18n::error(e).into();
         }
         if self.tabs[ix].dirty {
             self.activate(ix, window, cx);
@@ -301,7 +302,7 @@ impl Rui {
                 cx.background_executor().timer(AUTOSAVE_DELAY).await;
                 let _ = this.update(cx, |this, cx| {
                     if let Err(e) = this.autosave_now(id, cx) {
-                        this.message = e.into();
+                        this.message = crate::i18n::error(e).into();
                     }
                     cx.notify();
                 });
@@ -381,7 +382,7 @@ impl Rui {
         let stem = name.rfind('.').filter(|&i| i > 0).unwrap_or(name.len());
         let input = cx.new(|cx| {
             let mut state = InputState::new(window, cx)
-                .placeholder("Name, z. B. notiz.md")
+                .placeholder(t("Name, e.g. note.md", "Name, z. B. notiz.md"))
                 .default_value(name.clone());
             state.set_selected_range(0..stem, cx);
             state
@@ -433,13 +434,13 @@ impl Rui {
                 self.schedule_session_save(cx);
             }
             // Das Feld bleibt offen, damit man den Namen korrigieren kann.
-            Err(e) => self.message = e.into(),
+            Err(e) => self.message = crate::i18n::error(e).into(),
         }
         cx.notify();
     }
 
     fn rename(&mut self, id: u64, name: &str, cx: &mut Context<Self>) -> Result<(), String> {
-        let ix = self.index_of(id).ok_or("Tab ist weg")?;
+        let ix = self.index_of(id).ok_or(t("Tab is gone", "Tab ist weg"))?;
         if self.saves_itself(ix) && self.tabs[ix].path.is_some() {
             // Erst den letzten Stand der Notiz sichern, dann umbenennen.
             self.autosave_now(id, cx)?;
@@ -450,7 +451,11 @@ impl Rui {
             (Some(path), Some(doc)) => {
                 let placed = document::rename_file(&path, name, &doc.version).map_err(|e| {
                     if e == "FILE_CHANGED" {
-                        "Nicht umbenannt: Die Datei wurde von aussen geändert".to_string()
+                        t(
+                            "Not renamed: the file was changed outside Rui",
+                            "Nicht umbenannt: Die Datei wurde von aussen geändert",
+                        )
+                        .to_string()
                     } else {
                         e
                     }
@@ -461,7 +466,7 @@ impl Rui {
                 tab.path = Some(placed.path);
             }
             (Some(_), None) => {
-                return Err("Erst speichern, dann umbenennen".into());
+                return Err(t("Save first, then rename", "Erst speichern, dann umbenennen").into());
             }
             (None, _) => {
                 // Namenlos: Mit dem Namen bekommt der Tab seinen Ort im
@@ -481,7 +486,12 @@ impl Rui {
             }
         }
         redetect(tab, cx);
-        self.message = format!("Umbenannt in „{}“", self.tabs[ix].file_name()).into();
+        self.message = format!(
+            "{} „{}“",
+            t("Renamed to", "Umbenannt in"),
+            self.tabs[ix].file_name()
+        )
+        .into();
         Ok(())
     }
 
@@ -515,8 +525,13 @@ impl Rui {
         }
         if !conflicts.is_empty() {
             self.message = format!(
-                "Von aussen geändert: {} – ungespeicherter Stand bleibt, Speichern unter sichert ihn",
-                conflicts.join(", ")
+                "{}: {} – {}",
+                t("Changed outside Rui", "Von aussen geändert"),
+                conflicts.join(", "),
+                t(
+                    "your unsaved text stays, Save As keeps it",
+                    "ungespeicherter Stand bleibt, Speichern unter sichert ihn"
+                )
             )
             .into();
         }
@@ -567,7 +582,9 @@ impl Rui {
             cx.background_executor().timer(SESSION_DELAY).await;
             let _ = this.update(cx, |this, cx| {
                 if let Err(e) = this.save_session(cx) {
-                    this.message = format!("Sitzung nicht gesichert: {e}").into();
+                    this.message =
+                        format!("{}: {e}", t("Session not saved", "Sitzung nicht gesichert"))
+                            .into();
                     cx.notify();
                 }
             });
@@ -708,10 +725,7 @@ pub(crate) fn write_tab(tab: &mut Tab, path: &Path, cx: &App) -> Result<(), Stri
         line_ending,
         precondition,
     )
-    .map_err(|e| match e.as_str() {
-        "FILE_CHANGED" => "Nicht gespeichert: Die Datei wurde von aussen geändert".to_string(),
-        _ => e,
-    })?;
+    .map_err(crate::i18n::error)?;
     tab.doc = Some(Document {
         path: Some(path.to_string_lossy().into()),
         content: String::new(),

@@ -4,10 +4,12 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod commands;
+mod decoration;
 mod files;
 mod i18n;
 mod languages;
 mod palette;
+mod prefs;
 #[cfg(feature = "screenshot")]
 mod screenshot;
 mod settings;
@@ -43,7 +45,8 @@ actions!(
         Quit,
         ToggleVim,
         ToggleWrap,
-        SelectTheme
+        SelectTheme,
+        OpenSettings
     ]
 );
 
@@ -154,20 +157,18 @@ fn main() {
             theme::init(paths.themes_dir(), cx);
             bind_keys(cx);
             cx.on_window_closed(|cx, _| cx.quit()).detach();
+            let frame = decoration::resolve(settings::get(cx).decoration);
             let options = WindowOptions {
-                titlebar: Some(TitlebarOptions {
-                    title: Some("Rui".into()),
-                    ..Default::default()
-                }),
                 window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                     None,
                     size(px(1000.), px(700.)),
                     cx,
                 ))),
-                ..Default::default()
+                window_min_size: Some(size(px(360.), px(240.))),
+                ..decoration::window_options(frame)
             };
             let opened = gpui_kit::open_window(options, cx, move |window, cx| {
-                cx.new(|cx| Rui::new(paths, open, window, cx))
+                cx.new(|cx| Rui::new(paths, open, window, cx).with_frame(frame))
             });
             #[cfg(feature = "screenshot")]
             if let Some(target) = std::env::var_os("RUI_SCREENSHOT") {
@@ -808,11 +809,11 @@ mod tests {
                 assert!(
                     gpui_kit::Keystroke::parse(key).is_ok(),
                     "{key} in {}",
-                    command.label
+                    command.label.de
                 );
             }
             for key in command.keys() {
-                assert!(seen.insert(*key), "{key} doppelt ({})", command.label);
+                assert!(seen.insert(*key), "{key} doppelt ({})", command.label.de);
             }
         }
     }
@@ -995,5 +996,94 @@ mod tests {
         assert_eq!(files.len(), 1, "{files:?}");
         assert!(files[0].extension().is_some_and(|e| e == "txt"));
         assert!(cx.update(|_, cx| rui.read(cx).paths.notes_dir == other));
+    }
+
+    #[gpui_kit::test]
+    fn einstellungen_oeffnen_mit_kuerzel(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (_rui, cx) = window_in(dir.path(), cx);
+        cx.simulate_keystrokes(&key("cmd-i"));
+        cx.run_until_parked();
+        assert!(has_dialog(cx));
+        assert!(cx.debug_bounds("settings").is_some());
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(!has_dialog(cx));
+        // Mac: auch Cmd+, wie überall auf dem Mac.
+        if cfg!(target_os = "macos") {
+            cx.simulate_keystrokes("cmd-,");
+            cx.run_until_parked();
+            assert!(has_dialog(cx));
+        }
+    }
+
+    #[gpui_kit::test]
+    fn sprache_umschalten(cx: &mut TestAppContext) {
+        use super::i18n::{Lang, get};
+        let dir = tempfile::tempdir().unwrap();
+        let (rui, cx) = window_in(dir.path(), cx);
+        cx.update(|_, cx| {
+            settings::update(cx, |s| s.language = rui_core::settings::UiLanguage::En).unwrap()
+        });
+        assert_eq!(get(), Lang::En);
+        let label = super::commands::COMMANDS[0].label.get();
+        assert_eq!(label, "New tab");
+        cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+            "ctrl-z"
+        } else {
+            "alt-z"
+        });
+        assert_eq!(
+            cx.update(|_, cx| rui.read(cx).message.to_string()),
+            "Word wrap off"
+        );
+        cx.update(|_, cx| {
+            settings::update(cx, |s| s.language = rui_core::settings::UiLanguage::De).unwrap()
+        });
+        assert_eq!(super::commands::COMMANDS[0].label.get(), "Neuer Tab");
+        let saved = std::fs::read_to_string(dir.path().join("config/settings.toml")).unwrap();
+        assert!(saved.contains("language = \"de\""), "{saved}");
+    }
+
+    #[gpui_kit::test]
+    fn statusleiste_hat_knoepfe_fuer_suche_theme_und_einstellungen(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (_rui, cx) = window_in(dir.path(), cx);
+        for (button, dialog) in [
+            ("status-search", "search"),
+            ("status-theme", "theme-picker"),
+            ("status-settings", "settings"),
+        ] {
+            click(cx, button);
+            assert!(
+                cx.debug_bounds(dialog).is_some(),
+                "{button} öffnet {dialog} nicht"
+            );
+            cx.simulate_keystrokes("escape");
+            cx.run_until_parked();
+            assert!(!has_dialog(cx), "{dialog} bleibt offen");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn kaputte_einstellungen_melden_sich(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("config")).unwrap();
+        std::fs::write(
+            dir.path().join("config/settings.toml"),
+            "font_size = \"riesig\"",
+        )
+        .unwrap();
+        let (rui, cx) = window_in(dir.path(), cx);
+        let message = cx.update(|_, cx| rui.read(cx).message.to_string());
+        assert!(
+            message.starts_with("Einstellungen nicht gelesen"),
+            "{message}"
+        );
+        // Die Datei bleibt, bis jemand etwas ändert.
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("config/settings.toml")).unwrap(),
+            "font_size = \"riesig\""
+        );
     }
 }

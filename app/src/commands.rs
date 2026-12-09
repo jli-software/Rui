@@ -10,6 +10,7 @@
 use gpui_kit::component::input as editor;
 use gpui_kit::*;
 
+use crate::i18n::Text;
 use crate::*;
 
 /// Wer einen Befehl ausführt.
@@ -24,7 +25,7 @@ pub enum Run {
 }
 
 pub struct Command {
-    pub label: &'static str,
+    pub label: Text,
     /// Weitere Suchbegriffe, auch englisch.
     pub keywords: &'static [&'static str],
     /// Kürzel auf dem Mac und auf Windows/Linux. Das erste wird angezeigt.
@@ -56,98 +57,140 @@ macro_rules! ed {
 
 pub static COMMANDS: &[Command] = &[
     Command {
-        label: "Neuer Tab",
+        label: Text {
+            en: "New tab",
+            de: "Neuer Tab",
+        },
         keywords: &["new", "tab", "datei", "file", "notiz", "note"],
         mac: &["cmd-n", "cmd-t"],
         other: &["ctrl-n", "ctrl-t"],
         run: rui!(NewFile),
     },
     Command {
-        label: "Schnell öffnen …",
+        label: Text {
+            en: "Quick open …",
+            de: "Schnell öffnen …",
+        },
         keywords: &["quick open", "datei", "file", "suchen", "fuzzy", "notizen"],
         mac: &["cmd-o"],
         other: &["ctrl-o"],
         run: rui!(QuickOpen),
     },
     Command {
-        label: "Öffnen … (Systemdialog)",
+        label: Text {
+            en: "Open … (system dialog)",
+            de: "Öffnen … (Systemdialog)",
+        },
         keywords: &["open", "datei", "file", "ordner"],
         mac: &["cmd-shift-o"],
         other: &["ctrl-shift-o"],
         run: rui!(OpenFile),
     },
     Command {
-        label: "Speichern",
+        label: Text {
+            en: "Save",
+            de: "Speichern",
+        },
         keywords: &["save", "sichern"],
         mac: &["cmd-s"],
         other: &["ctrl-s"],
         run: rui!(Save),
     },
     Command {
-        label: "Speichern unter …",
+        label: Text {
+            en: "Save as …",
+            de: "Speichern unter …",
+        },
         keywords: &["save as", "kopie", "copy"],
         mac: &["cmd-shift-s"],
         other: &["ctrl-shift-s"],
         run: rui!(SaveAs),
     },
     Command {
-        label: "Tab umbenennen",
+        label: Text {
+            en: "Rename tab",
+            de: "Tab umbenennen",
+        },
         keywords: &["rename", "name", "datei", "file"],
         mac: &["f2"],
         other: &["f2"],
         run: rui!(RenameTab),
     },
     Command {
-        label: "Tab schliessen",
+        label: Text {
+            en: "Close tab",
+            de: "Tab schliessen",
+        },
         keywords: &["close", "zu"],
         mac: &["cmd-w"],
         other: &["ctrl-w"],
         run: rui!(CloseTab),
     },
     Command {
-        label: "Nächster Tab",
+        label: Text {
+            en: "Next tab",
+            de: "Nächster Tab",
+        },
         keywords: &["next", "tab", "wechseln", "switch"],
         mac: &["ctrl-tab", "cmd-alt-right"],
         other: &["ctrl-tab", "ctrl-pagedown"],
         run: rui!(NextTab),
     },
     Command {
-        label: "Vorheriger Tab",
+        label: Text {
+            en: "Previous tab",
+            de: "Vorheriger Tab",
+        },
         keywords: &["previous", "prev", "tab", "wechseln", "switch"],
         mac: &["ctrl-shift-tab", "cmd-alt-left"],
         other: &["ctrl-shift-tab", "ctrl-pageup"],
         run: rui!(PrevTab),
     },
     Command {
-        label: "Tab 1 bis 9 direkt (9 = letzter)",
+        label: Text {
+            en: "Tab 1 to 9 directly (9 = last)",
+            de: "Tab 1 bis 9 direkt (9 = letzter)",
+        },
         keywords: &["tab", "nummer", "number", "springen"],
         mac: &["cmd-1"],
         other: &["ctrl-1"],
         run: Run::Hint,
     },
     Command {
-        label: "Gehe zu Zeile …",
+        label: Text {
+            en: "Go to line …",
+            de: "Gehe zu Zeile …",
+        },
         keywords: &["go to line", "goto", "zeile", "line", "springen"],
         mac: &["cmd-g"],
         other: &["ctrl-g"],
         run: rui!(GoToLine),
     },
     Command {
-        label: "Suchen",
+        label: Text {
+            en: "Find",
+            de: "Suchen",
+        },
         keywords: &["find", "search", "finden"],
         mac: &["cmd-f"],
         other: &["ctrl-f"],
         run: ed!(editor::Search),
     },
     Command {
-        label: "Suchen und ersetzen",
+        label: Text {
+            en: "Find and replace",
+            de: "Suchen und ersetzen",
+        },
         keywords: &["replace", "ersetzen"],
         mac: &["cmd-shift-f"],
         other: &["ctrl-h"],
         run: ed!(editor::Replace),
     },
     Command {
-        label: "Zeilenumbruch an/aus",
+        label: Text {
+            en: "Word wrap on/off",
+            de: "Zeilenumbruch an/aus",
+        },
         keywords: &["wrap", "umbruch", "soft wrap", "zeilen"],
         // Mac: Ctrl+Z (Rückgängig ist Cmd+Z, ⌥Z tippt ein Zeichen).
         mac: &["ctrl-z"],
@@ -155,7 +198,10 @@ pub static COMMANDS: &[Command] = &[
         run: rui!(ToggleWrap),
     },
     Command {
-        label: "Theme wählen …",
+        label: Text {
+            en: "Choose theme …",
+            de: "Theme wählen …",
+        },
         keywords: &[
             "theme",
             "farben",
@@ -173,56 +219,100 @@ pub static COMMANDS: &[Command] = &[
         run: rui!(SelectTheme),
     },
     Command {
-        label: "Rückgängig",
+        label: Text {
+            en: "Settings …",
+            de: "Einstellungen …",
+        },
+        keywords: &[
+            "settings",
+            "preferences",
+            "optionen",
+            "konfiguration",
+            "schrift",
+            "font",
+            "sprache",
+            "language",
+            "notizen",
+        ],
+        mac: &["cmd-i", "cmd-,"],
+        other: &["ctrl-i", "ctrl-,"],
+        run: rui!(OpenSettings),
+    },
+    Command {
+        label: Text {
+            en: "Undo",
+            de: "Rückgängig",
+        },
         keywords: &["undo"],
         mac: &["cmd-z"],
         other: &["ctrl-z"],
         run: ed!(editor::Undo),
     },
     Command {
-        label: "Wiederholen",
+        label: Text {
+            en: "Redo",
+            de: "Wiederholen",
+        },
         keywords: &["redo"],
         mac: &["cmd-shift-z"],
         other: &["ctrl-y"],
         run: ed!(editor::Redo),
     },
     Command {
-        label: "Alles markieren",
+        label: Text {
+            en: "Select all",
+            de: "Alles markieren",
+        },
         keywords: &["select all", "auswahl"],
         mac: &["cmd-a"],
         other: &["ctrl-a"],
         run: ed!(editor::SelectAll),
     },
     Command {
-        label: "Kopieren",
+        label: Text {
+            en: "Copy",
+            de: "Kopieren",
+        },
         keywords: &["copy", "zwischenablage", "clipboard"],
         mac: &["cmd-c"],
         other: &["ctrl-c"],
         run: ed!(editor::Copy),
     },
     Command {
-        label: "Ausschneiden",
+        label: Text {
+            en: "Cut",
+            de: "Ausschneiden",
+        },
         keywords: &["cut", "zwischenablage", "clipboard"],
         mac: &["cmd-x"],
         other: &["ctrl-x"],
         run: ed!(editor::Cut),
     },
     Command {
-        label: "Einfügen",
+        label: Text {
+            en: "Paste",
+            de: "Einfügen",
+        },
         keywords: &["paste", "zwischenablage", "clipboard"],
         mac: &["cmd-v"],
         other: &["ctrl-v"],
         run: ed!(editor::Paste),
     },
     Command {
-        label: "Befehle und Kürzel suchen",
+        label: Text {
+            en: "Search commands and shortcuts",
+            de: "Befehle und Kürzel suchen",
+        },
         keywords: &["command", "palette", "shortcuts", "kürzel", "hilfe", "help"],
         mac: &["cmd-k"],
         other: &["ctrl-k"],
         run: rui!(ShowSearch),
     },
     Command {
-        label: "Beenden",
+        label: Text {
+            en: "Quit",
+            de: "Beenden",
+        },
         keywords: &["quit", "exit", "schliessen"],
         mac: &["cmd-q"],
         other: &["ctrl-q"],

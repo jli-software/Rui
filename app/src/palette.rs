@@ -16,6 +16,7 @@ use gpui_kit::*;
 use rui_core::quick_open::{self, FileEntry};
 
 use crate::commands::{COMMANDS, Run};
+use crate::i18n::t;
 use crate::view::Rui;
 use crate::{QuickOpen, SelectTheme, ShowSearch};
 
@@ -205,12 +206,12 @@ impl ThemePicker {
             .iter()
             .map(|f| {
                 let detail = if f.name == rui_core::settings::OMARCHY_THEME {
-                    crate::i18n::t("follows Omarchy", "folgt Omarchy")
+                    t("follows Omarchy", "folgt Omarchy")
                 } else {
                     match (f.light.is_some(), f.dark.is_some()) {
-                        (true, true) => crate::i18n::t("light + dark", "hell + dunkel"),
-                        (true, false) => crate::i18n::t("light only", "nur hell"),
-                        _ => crate::i18n::t("dark only", "nur dunkel"),
+                        (true, true) => t("light + dark", "hell + dunkel"),
+                        (true, false) => t("light only", "nur hell"),
+                        _ => t("dark only", "nur dunkel"),
                     }
                 };
                 ThemeEntry {
@@ -265,7 +266,7 @@ impl Render for ThemePicker {
         Command::new(&self.state)
             .items(items)
             .filterable(false)
-            .placeholder(crate::i18n::t("Choose a theme …", "Theme wählen …"))
+            .placeholder(t("Choose a theme …", "Theme wählen …"))
             .bordered(false)
             .large()
             .max_h(px(420.))
@@ -323,7 +324,7 @@ impl Render for ThemePicker {
 /// Was die `Cmd/Ctrl+K`-Suche über einen Befehl durchsucht: Titel,
 /// Stichwörter und Kürzel (`cmd-k` auch als `cmd k` und `cmd+k`).
 fn haystack(command: &crate::commands::Command) -> String {
-    let mut text = command.label.to_lowercase();
+    let mut text = format!("{} {}", command.label.en, command.label.de).to_lowercase();
     for word in command.keywords {
         text.push(' ');
         text.push_str(&word.to_lowercase());
@@ -377,15 +378,18 @@ impl Render for SearchView {
         let items = self.hits.iter().map(|&i| {
             let command = &COMMANDS[i];
             CommandItem::new()
-                .label(command.label)
-                .child(move |_, cx| row(command.label.into(), keys(command), cx))
+                .label(command.label.get())
+                .child(move |_, cx| row(command.label.get().into(), keys(command), cx))
         });
         let query_owner = cx.weak_entity();
         let confirm_owner = cx.weak_entity();
         Command::new(&self.state)
             .items(items)
             .filterable(false)
-            .placeholder("Befehl oder Kürzel suchen …")
+            .placeholder(t(
+                "Search commands and shortcuts …",
+                "Befehl oder Kürzel suchen …",
+            ))
             .bordered(false)
             .large()
             .max_h(px(420.))
@@ -393,7 +397,7 @@ impl Render for SearchView {
                 div()
                     .p_3()
                     .text_color(cx.theme().muted_foreground)
-                    .child("Kein passender Befehl")
+                    .child(t("No matching command", "Kein passender Befehl"))
             })
             .on_query(move |query, _, cx| {
                 let _ = query_owner.update(cx, |this, cx| {
@@ -480,7 +484,10 @@ impl Render for QuickOpenView {
         Command::new(&self.state)
             .items(items)
             .filterable(false)
-            .placeholder("Datei suchen – Notizen und Ordner der offenen Datei")
+            .placeholder(t(
+                "Find a file – notes and the folder of the open file",
+                "Datei suchen – Notizen und Ordner der offenen Datei",
+            ))
             .bordered(false)
             .large()
             .max_h(px(420.))
@@ -488,7 +495,7 @@ impl Render for QuickOpenView {
                 div()
                     .p_3()
                     .text_color(cx.theme().muted_foreground)
-                    .child("Keine passende Datei")
+                    .child(t("No matching file", "Keine passende Datei"))
             })
             .on_query(move |query, _, cx| {
                 let _ = query_owner.update(cx, |this, cx| {
@@ -523,7 +530,7 @@ mod tests {
     fn labels(query: &str) -> Vec<&'static str> {
         match_commands(query)
             .into_iter()
-            .map(|i| COMMANDS[i].label)
+            .map(|i| COMMANDS[i].label.de)
             .collect()
     }
 

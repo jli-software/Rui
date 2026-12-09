@@ -12,6 +12,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Position, RopeExt as _};
 use gpui_kit::*;
 
+use crate::i18n::t;
 use crate::tabs::{redetect, write_tab};
 use crate::view::Rui;
 use crate::{GoToLine, NewFile, OpenFile, Quit, Save, SaveAs};
@@ -96,7 +97,8 @@ impl Rui {
         match self.prepare_quit(cx) {
             Ok(()) => self.proceed(After::Quit, window, cx),
             Err(e) => {
-                self.message = format!("Sitzung nicht gesichert: {e}").into();
+                self.message =
+                    format!("{}: {e}", t("Session not saved", "Sitzung nicht gesichert")).into();
                 let dirty = self.tabs.iter().position(|t| t.dirty);
                 match dirty {
                     Some(ix) => {
@@ -137,11 +139,16 @@ impl Rui {
             let (save, discard) = (weak.clone(), weak.clone());
             let (after_save, after_discard) = (after.clone(), after.clone());
             dialog
-                .title("Ungespeicherte Änderungen")
+                .title(t("Unsaved changes", "Ungespeicherte Änderungen"))
                 .w(px(420.))
-                .child(format!(
-                    "„{name}“ hat Änderungen, die noch nicht gespeichert sind."
-                ))
+                .child(match crate::i18n::get() {
+                    crate::i18n::Lang::En => {
+                        format!("“{name}” has changes that are not saved yet.")
+                    }
+                    crate::i18n::Lang::De => {
+                        format!("„{name}“ hat Änderungen, die noch nicht gespeichert sind.")
+                    }
+                })
                 .footer(
                     div()
                         .flex()
@@ -152,14 +159,14 @@ impl Rui {
                         .child(
                             div().debug_selector(|| "unsaved-cancel".into()).child(
                                 Button::new("unsaved-cancel")
-                                    .label("Abbrechen")
+                                    .label(t("Cancel", "Abbrechen"))
                                     .on_click(|_, window, cx| window.close_dialog(cx)),
                             ),
                         )
                         .child(
                             div().debug_selector(|| "unsaved-discard".into()).child(
                                 Button::new("unsaved-discard")
-                                    .label("Nicht speichern")
+                                    .label(t("Don’t save", "Nicht speichern"))
                                     .on_click(move |_, window, cx| {
                                         window.close_dialog(cx);
                                         let after = after_discard.clone();
@@ -172,7 +179,7 @@ impl Rui {
                             div().debug_selector(|| "unsaved-save".into()).child(
                                 Button::new("unsaved-save")
                                     .primary()
-                                    .label("Speichern")
+                                    .label(t("Save", "Speichern"))
                                     .on_click(move |_, window, cx| {
                                         window.close_dialog(cx);
                                         let after = after_save.clone();
@@ -220,13 +227,13 @@ impl Rui {
         };
         match result {
             Ok(()) => {
-                self.message = "Gespeichert".into();
+                self.message = t("Saved", "Gespeichert").into();
                 self.schedule_session_save(cx);
                 if let Some(after) = then {
                     self.proceed(after, window, cx);
                 }
             }
-            Err(e) => self.message = e.into(),
+            Err(e) => self.message = crate::i18n::error(e).into(),
         }
         cx.notify();
     }
@@ -250,7 +257,7 @@ impl Rui {
             .unwrap_or_else(|| self.paths.notes_dir.clone());
         let name = match &tab.path {
             Some(_) => tab.file_name(),
-            None => "Unbenannt.txt".into(),
+            None => format!("{}.txt", t("Untitled", "Unbenannt")),
         };
         let rx = cx.prompt_for_new_path(&dir, Some(&name));
         cx.spawn_in(window, async move |this, cx| {
@@ -266,13 +273,13 @@ impl Rui {
                     Ok(()) => {
                         tab.path = Some(path);
                         redetect(tab, cx);
-                        this.message = "Gespeichert".into();
+                        this.message = t("Saved", "Gespeichert").into();
                         this.schedule_session_save(cx);
                         if let Some(after) = then {
                             this.proceed(after, window, cx);
                         }
                     }
-                    Err(e) => this.message = e.into(),
+                    Err(e) => this.message = crate::i18n::error(e).into(),
                 }
                 cx.notify();
             });
@@ -294,7 +301,10 @@ impl Rui {
         let lines = self.editor().read(cx).text().lines_len();
         let input = cx.new(|cx| {
             InputState::new(window, cx).placeholder(format!(
-                "Zeile (1–{lines}), auch Zeile:Spalte – jetzt {}",
+                "{} (1–{lines}), {} – {} {}",
+                t("Line", "Zeile"),
+                t("or line:column", "auch Zeile:Spalte"),
+                t("now", "jetzt"),
                 pos.line + 1
             ))
         });
@@ -311,7 +321,11 @@ impl Rui {
                             editor.update(cx, |s, cx| s.set_cursor_position(target, window, cx));
                             this.go_to_line = None;
                         }
-                        None => this.message = format!("Keine Zeilennummer: {value}").into(),
+                        None => {
+                            this.message =
+                                format!("{}: {value}", t("Not a line number", "Keine Zeilennummer"))
+                                    .into()
+                        }
                     }
                     cx.notify();
                 }
@@ -324,7 +338,7 @@ impl Rui {
                 field.read(cx).focus_handle(cx).focus(window, cx);
             }
             dialog
-                .title("Gehe zu Zeile")
+                .title(t("Go to line", "Gehe zu Zeile"))
                 .w(px(360.))
                 .child(Input::new(&field))
         });
