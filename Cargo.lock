@@ -6227,6 +6227,7 @@ dependencies = [
  "dirs 6.0.0",
  "encoding_rs",
  "interprocess",
+ "libc",
  "serde",
  "serde_json",
  "sha2 0.10.9",

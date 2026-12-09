@@ -23,6 +23,10 @@ dirs = "6"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 interprocess = "2"
 
+[target."cfg(target_os = \"macos\")".dependencies]
+# confstr(): fester Temp-Ordner des Benutzers für den Einzelinstanz-Socket.
+libc = "0.2"
+
 [target."cfg(windows)".dependencies]
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_UI_WindowsAndMessaging"] }
 # Benutzer-`PATH` lesen und schreiben (`rui` im Terminal ohne Installer).

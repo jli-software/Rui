@@ -188,14 +188,40 @@ fn name(config_dir: &Path) -> io::Result<Name<'static>> {
 /// Unix-Sockets vertragen keine langen Pfade (macOS: 104 Bytes).
 fn private_dir() -> Option<PathBuf> {
     let dir = if cfg!(target_os = "macos") {
-        // `$TMPDIR` liegt pro Benutzer unter /var/folders/…, Modus 700.
-        Some(std::env::temp_dir())
+        // Der Temp-Ordner des Benutzers (/var/folders/…/T, Modus 700) – vom
+        // System gefragt, nicht aus `$TMPDIR`: tmux oder Nix setzen dort
+        // eigene Ordner, und das Terminal fände das laufende Rui nicht.
+        darwin_user_temp_dir()
     } else if cfg!(unix) {
         std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from)
     } else {
         None
     }?;
     (dir.is_dir() && dir.as_os_str().len() < 70).then_some(dir)
+}
+
+#[cfg(target_os = "macos")]
+fn darwin_user_temp_dir() -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStringExt;
+    let mut buf = vec![0u8; 1024];
+    // SAFETY: confstr schreibt höchstens `buf.len()` Bytes inkl. Null.
+    let len = unsafe {
+        libc::confstr(
+            libc::_CS_DARWIN_USER_TEMP_DIR,
+            buf.as_mut_ptr().cast(),
+            buf.len(),
+        )
+    };
+    if len == 0 || len > buf.len() {
+        return Some(std::env::temp_dir());
+    }
+    buf.truncate(len - 1);
+    Some(PathBuf::from(std::ffi::OsString::from_vec(buf)))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn darwin_user_temp_dir() -> Option<PathBuf> {
+    None
 }
 
 #[cfg(test)]
