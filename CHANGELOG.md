@@ -6,6 +6,39 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.0-alpha.8] — 2026-12-09 (branch `gpui`, not released)
+
+Stage 5, second part: installers for all three platforms.
+
+### Added
+- Windows setup `rui-setup.exe` (Inno Setup): per user without admin
+  rights by default (`%LOCALAPPDATA%\Programs\Rui`), for all users on
+  request. Start menu, uninstall, `rui` in `PATH`, Rui registered for
+  text, script and config files ("Open with", Default apps) with its own
+  icon. Rui never makes itself the default; the user picks it once.
+- Windows MSI `rui-setup.msi` (WiX 5) for Intune/GPO: always for all
+  users (`Program Files\Rui`), system `PATH`, the same file types under
+  HKLM. `msiexec /i rui-setup.msi /qn`.
+- `rui.exe` carries Rui's icon and version information.
+- macOS app `Rui.app` (ad-hoc signed, not notarised), as `.zip` and
+  `.dmg`. It registers for text files (`CFBundleDocumentTypes`, PowerShell
+  as its own type).
+- `install.sh` for Linux **and** macOS: on Linux as in 0.6.x
+  (`~/.local/share/rui`, `~/.local/bin/rui`, `rui.desktop`, icons), now
+  with `%F` so several selected files open in one window; on macOS
+  `Rui.app` into `/Applications` (or `~/Applications`) plus
+  `~/.local/bin/rui`. `--uninstall` removes everything again.
+- Linux builds for aarch64 (uConsole, Raspberry Pi) next to x86_64.
+- CI workflow `build.yml` replaces `gpui.yml`: tests, builds and packages
+  every push on all four targets, installs and uninstalls each package
+  once as a smoke test (setup and MSI on Windows, `install.sh` on Linux
+  and macOS) and attaches the packages as artifacts. A tag `v*` publishes
+  them as a release (pre-release for versions with `-`).
+
+### Fixed
+- Single instance on Windows: named pipes have no read timeout; each
+  connection is now read in its own thread.
+
 ## [1.0.0-alpha.7] — 2026-12-09 (branch `gpui`, not released)
 
 Stage 5, first part: one Rui, and `rui` in the terminal.

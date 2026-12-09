@@ -467,6 +467,16 @@ mod tests {
         assert!(text.ends_with('\n'));
     }
 
+    /// `install.sh` schreibt denselben Starter wie Rui selbst; sonst
+    /// unterscheiden sich die Dateitypen je nach Installationsweg.
+    #[test]
+    fn install_sh_meldet_dieselben_dateitypen_an() {
+        let script = include_str!("../../install.sh");
+        let line = format!("MimeType={};", MIME_TYPES.join(";"));
+        assert!(script.contains(&line), "install.sh: {line}");
+        assert!(script.contains("Exec=\"$app_dir/rui\" %F"));
+    }
+
     #[cfg(unix)]
     #[test]
     fn link_anlegen_ersetzen_und_fremde_datei_schonen() {

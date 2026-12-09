@@ -1,0 +1,137 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Rui.app – @VERSION@ wird von scripts/package-macos.sh ersetzt. -->
+<plist version="1.0">
+<dict>
+	<key>CFBundleName</key>
+	<string>Rui</string>
+	<key>CFBundleDisplayName</key>
+	<string>Rui</string>
+	<key>CFBundleIdentifier</key>
+	<string>ch.gaiching.rui</string>
+	<key>CFBundleExecutable</key>
+	<string>rui</string>
+	<key>CFBundleIconFile</key>
+	<string>rui</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>@SHORT_VERSION@</string>
+	<key>CFBundleVersion</key>
+	<string>@VERSION@</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>en</string>
+		<string>de</string>
+	</array>
+	<key>LSMinimumSystemVersion</key>
+	<string>11.0</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.productivity</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSSupportsAutomaticGraphicsSwitching</key>
+	<true/>
+	<key>NSHumanReadableCopyright</key>
+	<string>MIT License</string>
+
+	<!-- Dateitypen: Rui erscheint unter „Öffnen mit“. Rang „Alternate“:
+	     Rui drängt sich nirgends als Standard vor, das wählt der Benutzer
+	     (Informationen → Öffnen mit → Alle ändern). Nur für PowerShell,
+	     das macOS nicht kennt, ist Rui „Default“. -->
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Text</string>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.plain-text</string>
+				<string>public.utf8-plain-text</string>
+				<string>public.source-code</string>
+				<string>public.script</string>
+				<string>public.shell-script</string>
+				<string>public.python-script</string>
+				<string>public.json</string>
+				<string>public.xml</string>
+				<string>public.yaml</string>
+				<string>public.comma-separated-values-text</string>
+				<string>public.tab-separated-values-text</string>
+				<string>public.log</string>
+				<string>net.daringfireball.markdown</string>
+				<string>ch.gaiching.rui.text</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>PowerShell</string>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>LSHandlerRank</key>
+			<string>Default</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>ch.gaiching.rui.powershell</string>
+			</array>
+		</dict>
+	</array>
+
+	<!-- Typen, die macOS nicht von sich aus kennt. „Imported“: Gehört
+	     ein anderes Programm dazu, gilt dessen Angabe. -->
+	<key>UTImportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>ch.gaiching.rui.powershell</string>
+			<key>UTTypeDescription</key>
+			<string>PowerShell Script</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.script</string>
+				<string>public.plain-text</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>ps1</string>
+					<string>psm1</string>
+					<string>psd1</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>ch.gaiching.rui.text</string>
+			<key>UTTypeDescription</key>
+			<string>Text File</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.plain-text</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>toml</string>
+					<string>ini</string>
+					<string>conf</string>
+					<string>cfg</string>
+					<string>env</string>
+					<string>properties</string>
+					<string>nfo</string>
+					<string>reg</string>
+				</array>
+			</dict>
+		</dict>
+	</array>
+</dict>
+</plist>

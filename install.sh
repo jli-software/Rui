@@ -1,210 +1,234 @@
 #!/usr/bin/env bash
-# Installs Rui for the current user from the latest GitHub release or from an
-# already extracted directory.
+# Installs Rui for the current user on Linux or macOS – from the latest
+# GitHub release or from an already extracted package.
 #
 #   curl -fsSL https://raw.githubusercontent.com/jli-software/Rui/main/install.sh | bash
-#   curl -fsSL .../install.sh | bash -s -- --version v0.3.7
+#   curl -fsSL .../install.sh | bash -s -- --version v1.0.0
 #   curl -fsSL .../install.sh | bash -s -- --uninstall
 #
-# The same script is included in the release tarball. If it finds a binary next
-# to itself, it installs that binary instead of downloading another copy.
+# Inside the Linux tarball it installs the binary next to it instead of
+# downloading. No root needed; afterwards `rui file.txt` works in the terminal.
 #
-# Nichts davon braucht Root. Alles landet unter dem Benutzerprofil, an den
-# Orten, die die XDG-Spezifikation dafür vorsieht:
+# Linux (XDG, like Rui 0.6.x):
+#   ~/.local/share/rui/rui                          the binary
+#   ~/.local/bin/rui                                symlink, for the terminal
+#   ~/.local/share/applications/rui.desktop         launcher and "Open with"
+#   ~/.local/share/icons/hicolor/<n>/apps/rui.png   icon
 #
-#   ~/.local/share/rui/rui                        die Binary
-#   ~/.local/bin/rui                              Symlink darauf, fürs Terminal
-#   ~/.local/share/applications/rui.desktop       Starter und "Öffnen mit"
-#   ~/.local/share/icons/hicolor/<n>/apps/rui.png das Icon dazu
+# macOS:
+#   /Applications/Rui.app (or ~/Applications if /Applications is not writable)
+#   ~/.local/bin/rui                                symlink into the app
 #
-# Warum die Binary umzieht und nicht ein Symlink irgendwohin zeigt: Ein Link auf
-# einen Download-Ordner oder auf `release/rui-linux` stirbt beim nächsten
-# Aufräumen. Ein installiertes Programm soll ein `git clean` überleben.
-#
-# Dieselben Pfade benutzt auch der Linux-Abschnitt in Ruis Einstellungen — was
-# hier passiert, sieht Rui dort als eingehängt, und umgekehrt.
+# Settings, session and notes live elsewhere and are never touched.
 set -euo pipefail
 
 repo="jli-software/Rui"
-asset="rui-linux-x86_64.tar.gz"
-
-data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
-app_dir="$data_home/rui"
 bin_link="$HOME/.local/bin/rui"
-desktop_dir="$data_home/applications"
-desktop_file="$desktop_dir/rui.desktop"
-icon_root="$data_home/icons/hicolor"
-
-version=""       # leer = neuestes Release
-quelle=""        # gesetzt = Ordner mit fertigen Dateien, kein Download
-binary=""        # die Binary darin
-aktion="install"
-
-# Im Tarball heisst sie `rui` und liegt obenauf, im Quellbaum `release/rui-linux`.
-finde_binary() {
-    local dir="$1" kandidat
-    for kandidat in "$dir/rui" "$dir/release/rui-linux"; do
-        [[ -x "$kandidat" ]] && { echo "$kandidat"; return 0; }
-    done
-    return 1
-}
+version=""      # empty = latest release
+source_dir=""   # set = install from this folder, no download
+action="install"
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        --uninstall) aktion="uninstall"; shift ;;
+        --uninstall) action="uninstall"; shift ;;
         --version)   version="${2:-}"; shift 2 ;;
-        --from)      quelle="${2:-}"; shift 2 ;;
+        --from)      source_dir="${2:-}"; shift 2 ;;
         -h|--help)
-            sed -n '2,10p' "$0" 2>/dev/null || echo "install.sh [--version vX.Y.Z] [--from DIRECTORY] [--uninstall]"
+            echo "install.sh [--version vX.Y.Z] [--from DIRECTORY] [--uninstall]"
             exit 0 ;;
         *) echo "Unknown option: $1" >&2; exit 1 ;;
     esac
 done
 
-# --------------------------------------------------------------- entfernen
+os="$(uname -s)"
+case "$os" in
+    Linux)  ;;
+    Darwin) ;;
+    *) echo "Rui's install.sh supports Linux and macOS. On Windows use rui-setup.exe." >&2; exit 1 ;;
+esac
 
-if [[ "$aktion" == "uninstall" ]]; then
-    echo "==> Uninstall Rui"
-    rm -f "$bin_link" "$desktop_file"
-    rm -rf "$app_dir"
-    for size in 32x32 64x64 128x128 256x256 512x512; do
-        rm -f "$icon_root/$size/apps/rui.png"
-    done
-    command -v update-desktop-database >/dev/null && update-desktop-database "$desktop_dir" || true
-    command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -qtf "$icon_root" || true
-    echo "==> Removed. Settings and notes are stored elsewhere and remain untouched."
-    exit 0
-fi
-
-# ------------------------------------------------------------ Quelle finden
-
-# Läuft das Script als Datei und liegt eine Binary daneben, ist das der
-# entpackte Tarball — dann wird nichts heruntergeladen. Über `curl | bash`
-# gelesen hat es kein Verzeichnis, deshalb die Prüfung auf eine echte Datei.
-if [[ -n "$quelle" ]]; then
-    binary="$(finde_binary "$quelle")" || {
-        echo "No built binary found in $quelle." >&2; exit 1; }
-elif [[ -f "${BASH_SOURCE[0]:-}" ]]; then
-    eigenes_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-    if binary="$(finde_binary "$eigenes_dir")"; then quelle="$eigenes_dir"; fi
-fi
-
-tmp=""
-if [[ -z "$quelle" ]]; then
-    arch="$(uname -m)"
-    if [[ "$arch" != "x86_64" ]]; then
-        echo "Prebuilt releases are only available for x86_64; this system is $arch." >&2
+machine="$(uname -m)"
+case "$os/$machine" in
+    Linux/x86_64)          asset="rui-linux-x86_64.tar.gz" ;;
+    Linux/aarch64|Linux/arm64) asset="rui-linux-aarch64.tar.gz" ;;
+    Darwin/arm64)          asset="rui-macos-arm64.zip" ;;
+    *)
+        echo "No prebuilt Rui for $os/$machine." >&2
         echo "Build from source: https://github.com/$repo#build" >&2
-        exit 1
-    fi
-    command -v curl >/dev/null || { echo "curl is required." >&2; exit 1; }
-    command -v tar  >/dev/null || { echo "tar is required." >&2; exit 1; }
+        exit 1 ;;
+esac
 
+download() {
+    command -v curl >/dev/null || { echo "curl is required." >&2; exit 1; }
+    local url
     if [[ -n "$version" ]]; then
         url="https://github.com/$repo/releases/download/$version/$asset"
     else
-        # /releases/latest/download/ leitet auf das neueste Release um — das
-        # spart einen API-Aufruf und damit das Rate-Limit für Nicht-Angemeldete.
+        # Redirects to the newest release without an API call (no rate limit).
         url="https://github.com/$repo/releases/latest/download/$asset"
     fi
-
     tmp="$(mktemp -d)"
     trap 'rm -rf "$tmp"' EXIT
     echo "==> Download $asset"
     curl -fSL --progress-bar "$url" -o "$tmp/$asset"
-    tar -xzf "$tmp/$asset" -C "$tmp"
-    quelle="$tmp/rui-linux-x86_64"
-    binary="$(finde_binary "$quelle")" || {
-        echo "The archive does not contain a binary." >&2; exit 1; }
+}
+
+link_cli() {
+    local target="$1"
+    echo "==> Terminal command $bin_link"
+    mkdir -p "$(dirname "$bin_link")"
+    # A real file named `rui` is someone else's; only links are replaced.
+    if [[ -e "$bin_link" && ! -L "$bin_link" ]]; then
+        echo "    $bin_link exists and is not a link – left alone." >&2
+        return
+    fi
+    ln -sfn "$target" "$bin_link"
+}
+
+path_hint() {
+    case ":$PATH:" in
+        *":$HOME/.local/bin:"*) ;;
+        *)
+            echo
+            echo "    Note: ~/.local/bin is not in PATH yet. Add it, e.g. for zsh:"
+            echo "    echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/.zprofile"
+            ;;
+    esac
+}
+
+# ===================================================================== macOS
+
+if [[ "$os" == "Darwin" ]]; then
+    apps="${RUI_APPS_DIR:-/Applications}"
+    [[ -w "$apps" ]] || apps="$HOME/Applications"
+
+    if [[ "$action" == "uninstall" ]]; then
+        echo "==> Uninstall Rui"
+        [[ -L "$bin_link" ]] && rm -f "$bin_link"
+        for dir in "${RUI_APPS_DIR:-/Applications}" "$HOME/Applications"; do
+            [[ -d "$dir/Rui.app" ]] && rm -rf "$dir/Rui.app"
+        done
+        echo "==> Removed. Settings and notes remain untouched."
+        exit 0
+    fi
+
+    if [[ -n "$source_dir" ]]; then
+        app_src="$source_dir/Rui.app"
+        [[ -d "$app_src" ]] || { echo "No Rui.app in $source_dir." >&2; exit 1; }
+    else
+        download
+        ditto -x -k "$tmp/$asset" "$tmp/app"
+        app_src="$tmp/app/Rui.app"
+    fi
+
+    echo "==> Install Rui.app to $apps"
+    mkdir -p "$apps"
+    # Replace, don't merge: an old binary must not survive inside the bundle.
+    rm -rf "$apps/Rui.app.new"
+    ditto "$app_src" "$apps/Rui.app.new"
+    rm -rf "$apps/Rui.app"
+    mv "$apps/Rui.app.new" "$apps/Rui.app"
+    # Downloaded with curl there is no quarantine flag; from a browser there
+    # would be, and Gatekeeper would block the unsigned app.
+    xattr -dr com.apple.quarantine "$apps/Rui.app" 2>/dev/null || true
+    # Let Launch Services know the app and its file types right away.
+    lsregister="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+    [[ -x "$lsregister" ]] && "$lsregister" -f "$apps/Rui.app" || true
+
+    link_cli "$apps/Rui.app/Contents/MacOS/rui"
+
+    echo
+    echo "==> Done."
+    echo "    rui file.txt         in the terminal"
+    echo "    Rui                  in Launchpad / Spotlight"
+    echo "    Default app:         Finder → Get Info → Open with: Rui → Change All"
+    path_hint
+    echo
+    echo "    Uninstall:  curl -fsSL https://raw.githubusercontent.com/$repo/main/install.sh | bash -s -- --uninstall"
+    exit 0
 fi
 
-# ------------------------------------------------------------ installieren
+# ===================================================================== Linux
+
+data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
+app_dir="$data_home/rui"
+desktop_dir="$data_home/applications"
+desktop_file="$desktop_dir/rui.desktop"
+icon_root="$data_home/icons/hicolor"
+sizes=(32x32 64x64 128x128 256x256 512x512)
+
+refresh() {
+    command -v update-desktop-database >/dev/null && update-desktop-database "$desktop_dir" 2>/dev/null || true
+    command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -qtf "$icon_root" 2>/dev/null || true
+}
+
+if [[ "$action" == "uninstall" ]]; then
+    echo "==> Uninstall Rui"
+    [[ -L "$bin_link" ]] && rm -f "$bin_link"
+    rm -f "$desktop_file"
+    rm -rf "$app_dir"
+    for size in "${sizes[@]}"; do rm -f "$icon_root/$size/apps/rui.png"; done
+    refresh
+    echo "==> Removed. Settings and notes remain untouched."
+    exit 0
+fi
+
+# Running as a file next to a binary means: the extracted tarball.
+if [[ -z "$source_dir" && -f "${BASH_SOURCE[0]:-}" ]]; then
+    own_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    [[ -x "$own_dir/rui" ]] && source_dir="$own_dir"
+fi
+if [[ -z "$source_dir" ]]; then
+    command -v tar >/dev/null || { echo "tar is required." >&2; exit 1; }
+    download
+    tar -xzf "$tmp/$asset" -C "$tmp"
+    source_dir="$tmp/${asset%.tar.gz}"
+fi
+[[ -x "$source_dir/rui" ]] || { echo "No rui binary in $source_dir." >&2; exit 1; }
 
 echo "==> Install binary to $app_dir"
 mkdir -p "$app_dir"
-# Erst daneben, dann umbenennen: Eine laufende Rui-Instanz hält ihre Binary
-# offen. Überschreiben schlägt fehl oder trifft den laufenden Prozess, ein
-# Rename tauscht bloss den Namen um — die alte Datei lebt weiter, bis sie
-# niemand mehr offen hat.
-install -m 755 "$binary" "$app_dir/rui.neu"
-mv -f "$app_dir/rui.neu" "$app_dir/rui"
+# Next to it first, then rename: a running Rui keeps its old binary open.
+install -m 755 "$source_dir/rui" "$app_dir/rui.new"
+mv -f "$app_dir/rui.new" "$app_dir/rui"
+[[ -f "$source_dir/install.sh" ]] && install -m 755 "$source_dir/install.sh" "$app_dir/install.sh"
 
-# Der Installer zieht mit ein: dann kommt man ohne curl und ohne Repository
-# wieder weg von hier.
-if [[ -f "$quelle/install.sh" ]]; then
-    install -m 755 "$quelle/install.sh" "$app_dir/install.sh"
-fi
-
-echo "==> Symlink $bin_link"
-mkdir -p "$(dirname "$bin_link")"
-ln -sfn "$app_dir/rui" "$bin_link"
+link_cli "$app_dir/rui"
 
 echo "==> Install icons to $icon_root"
-# Zwei Layouts: im Tarball heissen die Dateien nach ihrer Zielgrösse, im
-# Quellbaum nach Tauris Konvention (128x128@2x.png ist ein 256er, icon.png
-# ein 512er).
-install_icon() {
-    local groesse="$1" tauri_name="$2" datei
-    for datei in "$quelle/icons/$groesse.png" "$quelle/src-tauri/icons/$tauri_name"; do
-        [[ -f "$datei" ]] || continue
-        mkdir -p "$icon_root/$groesse/apps"
-        install -m 644 "$datei" "$icon_root/$groesse/apps/rui.png"
-        return 0
-    done
-}
-install_icon 32x32   32x32.png
-install_icon 64x64   64x64.png
-install_icon 128x128 128x128.png
-install_icon 256x256 128x128@2x.png
-install_icon 512x512 icon.png
+for size in "${sizes[@]}"; do
+    if [[ -f "$source_dir/icons/$size.png" ]]; then
+        mkdir -p "$icon_root/$size/apps"
+        install -m 644 "$source_dir/icons/$size.png" "$icon_root/$size/apps/rui.png"
+    fi
+done
 
 echo "==> Install desktop entry to $desktop_file"
 mkdir -p "$desktop_dir"
-# Wortgleich mit dem, was `integration.rs::desktop_entry()` schreibt — sonst
-# meldet Rui in den Einstellungen "nicht eingehängt", obwohl die Datei da ist.
-# text/html und image/svg+xml fehlen bewusst: die gehören dem Browser.
+# Same text as rui_core::integration::desktop_entry() (Cmd/Ctrl+K in Rui).
+# `%F`: several selected files arrive in one call, in one window.
 cat > "$desktop_file" <<EOF
 [Desktop Entry]
 Type=Application
 Name=Rui
-Comment=Focused text editor
-Exec=$app_dir/rui %f
+GenericName=Text Editor
+Comment=A fast, simple text editor
+Exec="$app_dir/rui" %F
 Icon=rui
 Terminal=false
 Categories=Utility;TextEditor;
-MimeType=text/plain;text/markdown;text/csv;text/tab-separated-values;text/x-log;application/x-shellscript;text/x-python;text/rust;text/x-csharp;text/x-go;text/x-sql;text/x-diff;application/json;application/x-yaml;application/toml;application/xml;text/x-ini;
+Keywords=text;editor;notes;markdown;powershell;
+MimeType=text/plain;text/markdown;text/x-markdown;text/csv;text/tab-separated-values;text/x-log;application/x-shellscript;text/x-shellscript;application/x-powershell;text/x-python;text/rust;text/x-csharp;text/x-go;text/x-sql;text/x-diff;text/x-patch;application/json;application/x-yaml;application/yaml;application/toml;application/xml;text/xml;text/x-ini;text/x-makefile;
 StartupNotify=true
 StartupWMClass=rui
 EOF
-
-# Ohne das sehen Dateimanager und Starter den Eintrag erst nach dem nächsten
-# Anmelden. Fehlt das Werkzeug, ist das kein Fehler — nur langsamer.
-command -v update-desktop-database >/dev/null && update-desktop-database "$desktop_dir" || true
-command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -qtf "$icon_root" || true
+refresh
 
 echo
 echo "==> Done."
 echo "    rui file.txt         in the terminal"
-echo "    Rui                  in the app launcher (SUPER+Space)"
-
-# Ein Symlink in einem Ordner, den die Shell nicht durchsucht, nützt
-# niemandem. Auf Arch, Fedora und Debian steht ~/.local/bin ausgeliefert
-# schon im PATH — aber eben nicht überall.
-case ":$PATH:" in
-    *":$HOME/.local/bin:"*) ;;
-    *)
-        echo
-        echo "    Warning: $HOME/.local/bin is not in PATH."
-        echo "    For bash/zsh:  echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/.bashrc"
-        echo "    For fish:      fish_add_path ~/.local/bin"
-        ;;
-esac
-
-# Rui meldet nur die Dateitypen an. Standardprogramm wird es erst, wenn es
-# jemand dazu macht — das ist eine Entscheidung, keine Nebenwirkung einer
-# Installation.
-echo
-echo "    Make Rui the default editor for .txt files (optional):"
-echo "    xdg-mime default rui.desktop text/plain"
+echo "    Rui                  in the app launcher"
+echo "    Default for .txt:    xdg-mime default rui.desktop text/plain"
+path_hint
 echo
 echo "    Uninstall:  $app_dir/install.sh --uninstall"

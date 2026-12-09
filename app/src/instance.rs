@@ -57,10 +57,17 @@ pub fn detach() -> bool {
 /// Text für `--help`/`--version` ausgeben. Unter Windows hat die
 /// Release-Binary keine Konsole; sie hängt sich dafür an die des Aufrufers.
 pub fn print(text: &str) {
+    // Nur ohne Ausgabe-Handle: Ist die Ausgabe umgeleitet (`> datei`,
+    // Pipe), gilt die Umleitung.
     #[cfg(all(windows, not(debug_assertions)))]
     unsafe {
-        use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
-        AttachConsole(ATTACH_PARENT_PROCESS);
+        use windows_sys::Win32::System::Console::{
+            ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_OUTPUT_HANDLE,
+        };
+        let handle = GetStdHandle(STD_OUTPUT_HANDLE);
+        if handle.is_null() || handle as isize == -1 {
+            AttachConsole(ATTACH_PARENT_PROCESS);
+        }
     }
     use std::io::Write as _;
     let mut out = std::io::stdout();

@@ -1,0 +1,267 @@
+# Rui: testen, bauen und packen auf Linux (x86_64, aarch64), Windows und
+# macOS – und bei einem Tag `v*` das Release veröffentlichen.
+#
+# Jeder Lauf hängt pro Plattform die fertigen Pakete als Artefakt an
+# (Actions → Lauf → Artifacts), auch ohne Tag. So lässt sich jeder Stand
+# mit echten Installern ausprobieren:
+#
+#   rui-linux-x86_64     rui-linux-x86_64.tar.gz
+#   rui-linux-aarch64    rui-linux-aarch64.tar.gz      (uConsole, Raspberry Pi)
+#   rui-windows-x86_64   rui.exe, rui-setup.exe, rui-setup.msi
+#   rui-macos-arm64      rui-macos-arm64.zip, rui-macos-arm64.dmg
+#
+# Veröffentlicht wird nur bei einem Tag. Titel und Text kommen aus der
+# Beschriftung des (annotierten) Tags, erste Zeile = Titel.
+name: Build
+
+on:
+  push:
+    branches: [main, gpui]
+    tags: ['v*']
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'assets/**'
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # 22.04 statt latest: eine auf 24.04 gebaute Binary verlangt
+          # dessen glibc und startet auf älteren Distributionen nicht.
+          - os: ubuntu-22.04
+            name: linux-x86_64
+          - os: ubuntu-22.04-arm
+            name: linux-aarch64
+          - os: windows-latest
+            name: windows-x86_64
+          - os: macos-latest
+            name: macos-arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+
+      # rustup liest rust-toolchain.toml und holt die gepinnte Version.
+      - name: Rust-Toolchain
+        run: rustup show
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.name }}
+
+      - name: Systempakete (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential clang \
+            libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libx11-xcb-dev libxcb1-dev \
+            libvulkan-dev libfontconfig-dev libfreetype-dev \
+            libasound2-dev libssl-dev libzstd-dev
+
+      - name: Tests
+        run: cargo test --workspace --locked
+
+      - name: Clippy
+        if: matrix.name == 'linux-x86_64'
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Release-Build
+        run: cargo build --release -p rui --locked
+
+      # ------------------------------------------------------------ Linux
+      - name: Paket (Linux)
+        if: runner.os == 'Linux'
+        run: ./scripts/package-linux.sh
+
+      - name: Rauchtest (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          home="$(mktemp -d)"
+          tar -xzf dist/rui-*.tar.gz -C "$home"
+          HOME="$home" XDG_DATA_HOME="$home/.local/share" bash "$home"/rui-linux-*/install.sh
+          test "$(readlink "$home/.local/bin/rui")" = "$home/.local/share/rui/rui"
+          "$home/.local/bin/rui" --version
+          grep -q '^MimeType=text/plain;' "$home/.local/share/applications/rui.desktop"
+          test -f "$home/.local/share/icons/hicolor/256x256/apps/rui.png"
+          HOME="$home" XDG_DATA_HOME="$home/.local/share" bash "$home/.local/share/rui/install.sh" --uninstall
+          test ! -e "$home/.local/bin/rui"
+          test ! -e "$home/.local/share/applications/rui.desktop"
+
+      # ------------------------------------------------------------ macOS
+      - name: Paket (macOS)
+        if: runner.os == 'macOS'
+        run: ./scripts/package-macos.sh
+
+      - name: Rauchtest (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          codesign --verify --strict dist/Rui.app
+          dist/Rui.app/Contents/MacOS/rui --version
+          home="$(mktemp -d)"
+          mkdir "$home/Apps"
+          HOME="$home" RUI_APPS_DIR="$home/Apps" bash install.sh --from dist
+          "$home/.local/bin/rui" --version
+          HOME="$home" RUI_APPS_DIR="$home/Apps" bash install.sh --uninstall
+          test ! -e "$home/Apps/Rui.app"
+          rm -rf dist/Rui.app
+
+      # ---------------------------------------------------------- Windows
+      - name: Werkzeuge (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+          }
+          dotnet tool install --global wix --version 5.0.2
+          "$env:USERPROFILE\.dotnet\tools" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+
+      - name: Paket (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/package-windows.ps1
+
+      - name: Rauchtest Setup (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $p = Start-Process dist\rui-setup.exe -Wait -PassThru -ArgumentList `
+            '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/CURRENTUSER','/TASKS=addtopath,associate','/LOG=setup.log'
+          if ($p.ExitCode -ne 0) { Get-Content setup.log; throw "Setup: $($p.ExitCode)" }
+          $dir = "$env:LOCALAPPDATA\Programs\Rui"
+          if (-not (Test-Path "$dir\rui.exe")) { throw "rui.exe fehlt in $dir" }
+          $path = (Get-ItemProperty HKCU:\Environment).Path
+          if (($path -split ';') -notcontains $dir) { throw "PATH ohne Rui: $path" }
+          $prog = Get-ItemProperty 'HKCU:\Software\Classes\.ps1\OpenWithProgids'
+          if ($null -eq $prog.'Rui.File') { throw '.ps1 nicht angemeldet' }
+          $out = New-TemporaryFile
+          Start-Process "$dir\rui.exe" -ArgumentList '--version' -Wait -RedirectStandardOutput $out
+          $version = Get-Content $out
+          Write-Host "Installiert: $version"
+          if ($version -notmatch '^rui \d') { throw "rui --version: $version" }
+          Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES' -Wait
+          # Der Uninstaller arbeitet aus einer Kopie weiter: warten, bis er fertig ist.
+          for ($i = 0; $i -lt 60 -and (Test-Path "$dir\rui.exe"); $i++) { Start-Sleep 1 }
+          if (Test-Path "$dir\rui.exe") { throw 'Deinstallation unvollständig' }
+          $path = (Get-ItemProperty HKCU:\Environment).Path
+          if (($path -split ';') -contains $dir) { throw "PATH noch mit Rui: $path" }
+
+      - name: Rauchtest MSI (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $p = Start-Process msiexec -Wait -PassThru -ArgumentList '/i','dist\rui-setup.msi','/qn','/l*v','msi.log'
+          if ($p.ExitCode -ne 0) { Get-Content msi.log -Tail 80; throw "MSI: $($p.ExitCode)" }
+          $dir = "$env:ProgramFiles\Rui"
+          if (-not (Test-Path "$dir\rui.exe")) { throw "rui.exe fehlt in $dir" }
+          $path = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment').Path
+          if (($path -split ';' | ForEach-Object { $_.TrimEnd('\') }) -notcontains $dir) { throw "System-PATH ohne Rui: $path" }
+          $prog = Get-ItemProperty 'HKLM:\Software\Classes\.ps1\OpenWithProgids'
+          if ($null -eq $prog.'Rui.File') { throw '.ps1 nicht angemeldet' }
+          $p = Start-Process msiexec -Wait -PassThru -ArgumentList '/x','dist\rui-setup.msi','/qn'
+          if ($p.ExitCode -ne 0) { throw "MSI-Deinstallation: $($p.ExitCode)" }
+          if (Test-Path "$dir\rui.exe") { throw 'MSI-Deinstallation unvollständig' }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rui-${{ matrix.name }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/*.dmg
+            dist/*.exe
+            dist/*.msi
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      # checkout legt den Tag nur als Etikett an; ohne das Tag-Objekt griffe
+      # `contents:subject` auf die Commit-Message durch.
+      - name: Tag-Objekt nachholen
+        run: git fetch --tags --force origin
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: paket
+          merge-multiple: true
+
+      - name: Release zusammenstellen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          version="${tag#v}"
+          # Tag und Cargo-Version müssen übereinstimmen.
+          cargo_version="$(./scripts/version.sh)"
+          [ "$version" = "$cargo_version" ] || { echo "Tag $tag ≠ Cargo $cargo_version" >&2; exit 1; }
+
+          for datei in rui.exe rui-setup.exe rui-setup.msi \
+                       rui-linux-x86_64.tar.gz rui-linux-aarch64.tar.gz \
+                       rui-macos-arm64.zip rui-macos-arm64.dmg; do
+            [ -f "paket/$datei" ] || { echo "$datei fehlt" >&2; exit 1; }
+          done
+          (cd paket && sha256sum *) > SHA256SUMS.txt
+          mv SHA256SUMS.txt paket/
+
+          titel=""; text=""
+          if [ "$(git cat-file -t "$tag")" = "tag" ]; then
+            titel="$(git tag -l --format='%(contents:subject)' "$tag")"
+            text="$(git tag -l --format='%(contents:body)' "$tag")"
+          fi
+          [ -n "$titel" ] || titel="Rui $version"
+          case "$titel" in *"$version"*) ;; *) titel="Rui $version — $titel" ;; esac
+
+          { [ -n "$text" ] && printf '%s\n\n' "$text"; cat <<EOF
+          ## Install
+
+          **macOS (Apple Silicon) and Linux (x86_64, aarch64)**
+
+          \`\`\`bash
+          curl -fsSL https://raw.githubusercontent.com/jli-software/Rui/main/install.sh | bash
+          \`\`\`
+
+          **Windows**: \`rui-setup.exe\` (per user, no admin rights), \`rui-setup.msi\`
+          (all users, for Intune/GPO) or \`rui.exe\` (portable).
+
+          Afterwards \`rui file.txt\` opens a file from the terminal. Not code-signed yet:
+          Windows SmartScreen warns on first launch (*More info* → *Run anyway*); the macOS
+          \`.dmg\` needs *System Settings → Privacy & Security → Open Anyway* once.
+
+          Changelog: https://github.com/${GITHUB_REPOSITORY}/blob/$tag/CHANGELOG.md
+          EOF
+          } > notiz.md
+
+          prerelease=""
+          case "$version" in *-*) prerelease="--prerelease" ;; esac
+          gh release create "$tag" --title "$titel" --notes-file notiz.md $prerelease paket/*

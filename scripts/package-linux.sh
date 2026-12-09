@@ -1,38 +1,33 @@
 #!/usr/bin/env bash
-# Schnürt aus dem Linux-Build das Paket, das im Release hängt und das der
-# curl-Installer herunterlädt:
+# Schnürt aus target/release/rui das Linux-Paket, das im Release hängt und
+# das install.sh herunterlädt:
 #
-#   release/rui-linux-x86_64.tar.gz
-#     rui-linux-x86_64/
-#       rui                die Binary
-#       install.sh         derselbe Installer wie im Repository
-#       icons/<n>.png      nach Zielgrösse benannt, nicht nach Tauris Konvention
+#   dist/rui-linux-<arch>.tar.gz
+#     rui-linux-<arch>/
+#       rui            die Binary
+#       install.sh     derselbe Installer wie im Repository
+#       icons/<n>.png  32 … 512 px
 #       LICENSE  README.md
 #
-# Ein Archiv statt einer nackten Binary, weil zur Installation mehr gehört als
-# das Programm: ohne Icons steht im Anwendungsstarter ein graues Rechteck.
+# Vorher: cargo build --release -p rui
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-[[ -x release/rui-linux ]] || { echo "release/rui-linux fehlt — erst ./scripts/build-release.sh" >&2; exit 1; }
+arch="$(uname -m)"
+[[ "$arch" == "arm64" ]] && arch="aarch64"
+name="rui-linux-$arch"
+binary="target/release/rui"
+[[ -x "$binary" ]] || { echo "$binary fehlt – erst: cargo build --release -p rui" >&2; exit 1; }
 
-stage="release/rui-linux-x86_64"
-rm -rf "$stage"
+stage="dist/$name"
+rm -rf "$stage" "dist/$name.tar.gz"
 mkdir -p "$stage/icons"
-
-install -m 755 release/rui-linux "$stage/rui"
-install -m 755 install.sh        "$stage/install.sh"
+install -m 755 "$binary" "$stage/rui"
+install -m 755 install.sh "$stage/install.sh"
 install -m 644 LICENSE README.md "$stage/"
-
-# Links Tauris Namen, rechts der Ordner des Icon-Themes: 128x128@2x.png ist
-# ein 256er, icon.png ein 512er.
-install -m 644 src-tauri/icons/32x32.png       "$stage/icons/32x32.png"
-install -m 644 src-tauri/icons/64x64.png       "$stage/icons/64x64.png"
-install -m 644 src-tauri/icons/128x128.png     "$stage/icons/128x128.png"
-install -m 644 src-tauri/icons/128x128@2x.png  "$stage/icons/256x256.png"
-install -m 644 src-tauri/icons/icon.png        "$stage/icons/512x512.png"
-
-tar -czf release/rui-linux-x86_64.tar.gz -C release rui-linux-x86_64
+for size in 32x32 64x64 128x128 256x256 512x512; do
+    install -m 644 "packaging/icons/$size.png" "$stage/icons/$size.png"
+done
+tar -czf "dist/$name.tar.gz" -C dist "$name"
 rm -rf "$stage"
-
-echo "==> Fertig: release/rui-linux-x86_64.tar.gz"
+echo "==> dist/$name.tar.gz"

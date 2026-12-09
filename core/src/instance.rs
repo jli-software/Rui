@@ -62,16 +62,26 @@ pub struct Server {
 impl Server {
     /// Nimmt in einem eigenen Thread Anfragen an und reicht jede an
     /// `on_request` weiter. Läuft, bis der Prozess endet.
-    pub fn serve(self, mut on_request: impl FnMut(Request) + Send + 'static) {
+    ///
+    /// Jede Verbindung liest ein eigener kurzer Thread: Named Pipes (Windows)
+    /// kennen keinen Lese-Timeout, und ein Client, der nichts schickt, darf
+    /// die nächsten Starts nicht aufhalten.
+    pub fn serve(self, on_request: impl Fn(Request) + Send + Sync + 'static) {
         let listener = self.listener;
+        let on_request = std::sync::Arc::new(on_request);
         std::thread::Builder::new()
             .name("rui-instance".into())
             .spawn(move || {
                 for conn in listener.incoming() {
                     let Ok(conn) = conn else { continue };
-                    if let Some(request) = read_request(conn) {
-                        on_request(request);
-                    }
+                    let on_request = on_request.clone();
+                    let _ = std::thread::Builder::new()
+                        .name("rui-instance-request".into())
+                        .spawn(move || {
+                            if let Some(request) = read_request(conn) {
+                                on_request(request);
+                            }
+                        });
                 }
             })
             .expect("Thread für die Einzelinstanz");
@@ -133,7 +143,9 @@ pub fn forward(config_dir: &Path, request: &Request) -> io::Result<bool> {
         // „Rui läuft nicht“.
         Err(_) => return Ok(false),
     };
-    conn.set_recv_timeout(Some(Duration::from_secs(5)))?;
+    // Unix: nicht ewig auf ein hängendes Rui warten. Named Pipes können
+    // das nicht; dort antwortet der Server aus einem eigenen Thread.
+    let _ = conn.set_recv_timeout(Some(Duration::from_secs(5)));
     let mut line = serde_json::to_string(request).map_err(io::Error::other)?;
     line.push('\n');
     let mut reader = BufReader::new(conn);

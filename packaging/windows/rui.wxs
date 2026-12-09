@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Rui – MSI für Intune und GPO (WiX 5). Gebaut von scripts/package-windows.ps1:
+
+    wix build rui.wxs -arch x64 -d Version=1.0.0.8 -d BinDir=... -o rui-setup.msi
+
+  Anders als rui-setup.exe immer für alle Benutzer (Intune installiert im
+  Systemkontext): Programme\Rui, System-PATH, Dateitypen unter HKLM.
+  Stille Installation: msiexec /i rui-setup.msi /qn
+  Den Standard für .ps1 & Co. setzt Rui nicht; das geht firmenweit per
+  Intune (DefaultAssociationsConfiguration).
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="Rui"
+           Manufacturer="Jonas Gaiching"
+           Version="$(var.Version)"
+           UpgradeCode="12C27F6E-4470-4B3F-B44A-1BC385BF610B"
+           Scope="perMachine"
+           Language="1033">
+    <SummaryInformation Description="Rui – a fast, simple text editor" />
+    <!-- Gleiche Version ersetzt auch: Vorabversionen unterscheiden sich nur
+         im vierten Feld, das Windows Installer beim Vergleich übergeht. -->
+    <MajorUpgrade AllowSameVersionUpgrades="yes"
+                  DowngradeErrorMessage="A newer version of Rui is already installed." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <Icon Id="RuiIcon" SourceFile="$(var.IconFile)" />
+    <Property Id="ARPPRODUCTICON" Value="RuiIcon" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/jli-software/Rui" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Rui" />
+    </StandardDirectory>
+
+    <ComponentGroup Id="RuiFiles" Directory="INSTALLFOLDER">
+      <Component Id="RuiExe">
+        <File Id="RuiExeFile" Source="$(var.BinDir)\rui.exe" KeyPath="yes" />
+        <File Id="RuiLicense" Source="$(var.LicenseFile)" Name="LICENSE.txt" />
+        <!-- `rui datei.txt` in jedem neuen Terminal. -->
+        <Environment Id="RuiPath" Name="PATH" Value="[INSTALLFOLDER]" Part="last"
+                     Action="set" System="yes" Permanent="no" />
+      </Component>
+
+      <Component Id="RuiRegistry">
+        <RegistryValue Root="HKLM" Key="Software\Rui" Name="InstallDir" Type="string"
+                       Value="[INSTALLFOLDER]" KeyPath="yes" />
+        <!-- Win+R "rui" -->
+        <RegistryValue Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\App Paths\rui.exe"
+                       Type="string" Value="[#RuiExeFile]" />
+
+        <!-- ProgID: wie Windows eine Datei mit Rui öffnet, mit Rui-Icon. -->
+        <RegistryValue Root="HKLM" Key="Software\Classes\Rui.File" Type="string" Value="Text file" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\Rui.File\DefaultIcon" Type="string"
+                       Value="&quot;[#RuiExeFile]&quot;,0" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\Rui.File\shell\open\command" Type="string"
+                       Value="&quot;[#RuiExeFile]&quot; &quot;%1&quot;" />
+
+        <!-- "Öffnen mit" für jede Datei. -->
+        <RegistryValue Root="HKLM" Key="Software\Classes\Applications\rui.exe" Name="FriendlyAppName"
+                       Type="string" Value="Rui" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\Applications\rui.exe\DefaultIcon" Type="string"
+                       Value="&quot;[#RuiExeFile]&quot;,0" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\Applications\rui.exe\shell\open\command"
+                       Type="string" Value="&quot;[#RuiExeFile]&quot; &quot;%1&quot;" />
+
+        <!-- Standard-Apps -->
+        <RegistryValue Root="HKLM" Key="Software\Rui\Capabilities" Name="ApplicationName"
+                       Type="string" Value="Rui" />
+        <RegistryValue Root="HKLM" Key="Software\Rui\Capabilities" Name="ApplicationDescription"
+                       Type="string" Value="A fast, simple text editor" />
+        <RegistryValue Root="HKLM" Key="Software\Rui\Capabilities" Name="ApplicationIcon"
+                       Type="string" Value="&quot;[#RuiExeFile]&quot;,0" />
+        <RegistryValue Root="HKLM" Key="Software\RegisteredApplications" Name="Rui"
+                       Type="string" Value="Software\Rui\Capabilities" />
+
+        <!-- Pro Endung (aus extensions.txt erzeugt). -->
+        <?include associations.wxi ?>
+      </Component>
+    </ComponentGroup>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Component Id="RuiShortcut">
+        <Shortcut Id="RuiStartMenu" Name="Rui" Description="A fast, simple text editor"
+                  Target="[#RuiExeFile]" WorkingDirectory="INSTALLFOLDER" />
+        <RegistryValue Root="HKLM" Key="Software\Rui" Name="StartMenuShortcut" Type="integer"
+                       Value="1" KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+
+    <Feature Id="Main">
+      <ComponentGroupRef Id="RuiFiles" />
+      <ComponentRef Id="RuiShortcut" />
+    </Feature>
+  </Package>
+</Wix>

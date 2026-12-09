@@ -6,6 +6,8 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
+build = "build.rs"
+
 [[bin]]
 name = "rui"
 path = "src/main.rs"
@@ -54,6 +56,10 @@ libc = "0.2"
 [target."cfg(windows)".dependencies]
 # AttachConsole(): `rui --version` schreibt in die Konsole des Aufrufers.
 windows-sys = { version = "0.61", features = ["Win32_System_Console"] }
+
+[build-dependencies]
+# Icon und Versionsangaben in rui.exe (nur beim Bauen für Windows).
+winresource = "0.1"
 
 [dev-dependencies]
 gpui-kit = { version = "0.13", features = ["test-support"] }
