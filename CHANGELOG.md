@@ -6,6 +6,54 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.0-alpha.4] — 2026-12-09 (branch `gpui`, not released)
+
+Stage 2: tabs, always saved, search.
+
+### Added
+- Tabs, each with its own editor (own cursor and undo). New tab
+  `Cmd/Ctrl+N` or `Cmd/Ctrl+T`, close `Cmd/Ctrl+W` (middle click or `×`),
+  switch with `Ctrl+Tab` / `Ctrl+Shift+Tab` (macOS also `Cmd+Alt+→/←`,
+  elsewhere `Ctrl+PageDown/PageUp`), `Cmd/Ctrl+1 … 9` (9 = last). Double
+  click on the free tab bar opens a new tab. The bar hides with a single
+  tab, like 0.6.x. Opening a file that is already open jumps to its tab;
+  an empty untitled tab is replaced instead of piling up.
+- Rename in the tab: `F2` or double click. Renames the file on disk in
+  the same folder, never overwrites another file, refuses if the file
+  changed outside Rui. Only the name without extension is selected.
+- Always saved: untitled tabs and files in the notes folder save themselves
+  after a short typing pause. An untitled tab becomes
+  `2026-12-09 1423.md` in the notes folder (empty tabs leave no file).
+  Other files still save only on `Cmd/Ctrl+S`, as in 0.6.x, so a stray key
+  in a looked-up profile never reaches the disk.
+- Session: all tabs, the active one, cursors and unsaved text are kept in
+  `session.json` and come back on the next start. Unsaved text wins over
+  the file; if the file changed outside Rui meanwhile, the text stays and
+  saving refuses to overwrite (message in the status bar). Files given on
+  the command line open in addition to the session.
+- Quit and closing the window no longer ask: notes are saved, everything
+  else is in the session. Rui only asks if the session cannot be written.
+  Closing a tab with unsaved changes (not a note) still asks.
+- Quick Open (`Cmd/Ctrl+O`): fuzzy search over the notes folder and the
+  folder of the open file, newest first, scanned in the background.
+- `Cmd/Ctrl+K`: one search over all commands and their shortcuts, words in
+  any order, German and English terms, shortcuts as typed (`f2`,
+  `ctrl+tab`). Replaces the command palette and the shortcut sheet of
+  0.6.x. Commands and key bindings come from one table.
+- Notes folder: `notes_folder` in `settings.toml` in the config folder,
+  otherwise the notes folder of Rui 0.6.x, otherwise `Documents/Rui`.
+  Config folder: macOS `~/Library/Application Support/Rui`, Linux
+  `~/.config/rui`, Windows `%APPDATA%\Rui`. `RUI_CONFIG_DIR` and
+  `RUI_NOTES_DIR` override both.
+- Screenshot mode: `RUI_SHOT_ACTION=search|quickopen|rename`; without
+  `RUI_CONFIG_DIR` it runs in an empty temporary folder.
+
+### Changed
+- Vim `:q` closes the tab (refuses with unsaved changes outside notes),
+  `:q!` discards, `:wq` writes and closes.
+- Save on an untitled tab saves it as a note instead of asking for a path;
+  Save As still asks.
+
 ## [1.0.0-alpha.3] — 2026-12-09 (branch `gpui`, not released)
 
 Stage 1, second half: file basics. Stage 1 is complete.

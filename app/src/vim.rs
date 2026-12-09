@@ -41,6 +41,14 @@ impl Vim {
         window: &mut Window,
         cx: &mut Context<Rui>,
     ) {
+        // Während eines Dialogs oder beim Umbenennen gehört die Taste dem Feld.
+        if this.vim.is_none()
+            || this.renaming.is_some()
+            || !this.editor().read(cx).focus_handle(cx).is_focused(window)
+        {
+            return;
+        }
+        let editor = this.editor().clone();
         let Some(vim) = this.vim.as_mut() else {
             return;
         };
@@ -56,7 +64,7 @@ impl Vim {
             Mode::Insert => {
                 if ks.key == "escape" {
                     vim.mode = Mode::Normal;
-                    this.editor.update(cx, |s, cx| move_by(s, 0, -1, cx));
+                    editor.update(cx, |s, cx| move_by(s, 0, -1, cx));
                     cx.stop_propagation();
                     cx.notify();
                 }
@@ -74,7 +82,7 @@ impl Vim {
                     }
                     "enter" => {
                         vim.mode = Mode::Normal;
-                        this.run_command(cmd.trim(), cx);
+                        this.run_ex(cmd.trim(), window, cx);
                     }
                     _ => {
                         cmd.push_str(&ch);
@@ -88,14 +96,14 @@ impl Vim {
                 let pending = vim.pending.take();
                 match (pending, ch.as_str()) {
                     (_, "escape") | (_, "\u{1b}") => {}
-                    (None, "h") => this.editor.update(cx, |s, cx| move_by(s, 0, -1, cx)),
-                    (None, "l") => this.editor.update(cx, |s, cx| move_by(s, 0, 1, cx)),
-                    (None, "j") => this.editor.update(cx, |s, cx| move_by(s, 1, 0, cx)),
-                    (None, "k") => this.editor.update(cx, |s, cx| move_by(s, -1, 0, cx)),
+                    (None, "h") => editor.update(cx, |s, cx| move_by(s, 0, -1, cx)),
+                    (None, "l") => editor.update(cx, |s, cx| move_by(s, 0, 1, cx)),
+                    (None, "j") => editor.update(cx, |s, cx| move_by(s, 1, 0, cx)),
+                    (None, "k") => editor.update(cx, |s, cx| move_by(s, -1, 0, cx)),
                     (None, "i") => vim.mode = Mode::Insert,
-                    (None, "x") => this.editor.update(cx, |s, cx| delete_char(s, window, cx)),
+                    (None, "x") => editor.update(cx, |s, cx| delete_char(s, window, cx)),
                     (None, "d") => vim.pending = Some('d'),
-                    (Some('d'), "d") => this.editor.update(cx, |s, cx| delete_line(s, window, cx)),
+                    (Some('d'), "d") => editor.update(cx, |s, cx| delete_line(s, window, cx)),
                     (None, ":") => vim.mode = Mode::Command(String::new()),
                     _ => {}
                 }
@@ -106,7 +114,9 @@ impl Vim {
 }
 
 impl Rui {
-    fn run_command(&mut self, cmd: &str, cx: &mut Context<Self>) {
+    /// `:w`, `:q` (Tab schliessen), `:q!`, `:wq`/`:x`.
+    fn run_ex(&mut self, cmd: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let id = self.tab().id;
         match cmd {
             "w" => {
                 self.message = match self.write(cx) {
@@ -114,21 +124,33 @@ impl Rui {
                     Err(e) => e.into(),
                 }
             }
-            "q" if self.dirty => {
+            "q" if self.tab().dirty && !self.saves_itself(self.active) => {
                 self.message = "Ungespeicherte Änderungen (:q! verwirft sie)".into()
             }
-            "q" | "q!" => {
-                self.quitting = true;
-                cx.quit()
-            }
+            "q" => self.close_tab(id, window, cx),
+            "q!" => self.remove_tab(id, window, cx),
             "wq" | "x" => match self.write(cx) {
-                Ok(()) => {
-                    self.quitting = true;
-                    cx.quit();
-                }
+                Ok(()) => self.remove_tab(id, window, cx),
                 Err(e) => self.message = e.into(),
             },
             other => self.message = format!("Unbekannter Befehl: {other}").into(),
+        }
+    }
+
+    /// Speichern am eigenen Pfad (für Vims `:w`).
+    pub(crate) fn write(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
+        let id = self.tab().id;
+        match self.tab().path.clone() {
+            Some(path) => {
+                crate::tabs::write_tab(self.tab_mut(), &path, cx)?;
+                self.schedule_session_save(cx);
+                Ok(())
+            }
+            None if self.saves_itself(self.active) => {
+                self.tab_mut().dirty = true;
+                self.autosave_now(id, cx)
+            }
+            None => Err("Kein Dateiname – Speichern unter".into()),
         }
     }
 }

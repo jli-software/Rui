@@ -1,16 +1,16 @@
-//! Das Fenster: ein Editor, darunter die Statusleiste.
+//! Das Fenster: Tab-Leiste, ein Editor pro Tab, darunter die Statusleiste.
 //!
 //! Alle Farben kommen aus `cx.theme()` (siehe `theme.rs`).
 
-use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::path::PathBuf;
 
-use gpui_kit::component::ActiveTheme as _;
-use gpui_kit::component::input::{Editor, EditorState, InputEvent};
+use gpui_kit::component::input::{Editor, EditorState, Input, InputState};
+use gpui_kit::component::{ActiveTheme as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use rui_core::document::{self, Document};
-use rui_core::language::{self, Language};
+use rui_core::language::Language;
+use rui_core::session::Paths;
 
 use crate::{START, ToggleWrap, epoch_ms, scroll_bench, theme, vim};
 
@@ -18,145 +18,142 @@ use crate::{START, ToggleWrap, epoch_ms, scroll_bench, theme, vim};
 /// misst jede Zeile, bei 50 MB kostet das ~3 s beim Öffnen.
 pub const WRAP_LIMIT_BYTES: usize = 5 * 1024 * 1024;
 
-pub struct Rui {
+/// Ein Tab: eigener Editor, also eigener Cursor und eigenes Undo.
+pub struct Tab {
+    pub(crate) id: u64,
     pub(crate) editor: Entity<EditorState>,
     pub(crate) path: Option<PathBuf>,
     pub(crate) doc: Option<Document>,
     pub(crate) language: &'static Language,
     pub(crate) dirty: bool,
-    /// Zeilenumbruch gewünscht (Einstellung, gilt für alle Dateien).
-    pub(crate) wrap_pref: bool,
-    /// Zeilenumbruch in dieser Datei tatsächlich an.
+    /// Zeilenumbruch in diesem Tab tatsächlich an.
     pub(crate) wrap: bool,
+    /// Entstehungszeit, ergibt den Namen einer neuen Notiz.
+    pub(crate) created_at_ms: i64,
+    /// Wartet auf eine Tipp-Pause, dann speichert sich die Notiz selbst.
+    pub(crate) autosave: Option<Task<()>>,
+    pub(crate) _changes: Subscription,
+}
+
+impl Tab {
+    pub(crate) fn file_name(&self) -> String {
+        self.path
+            .as_ref()
+            .and_then(|p| p.file_name())
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "Unbenannt".into())
+    }
+}
+
+/// Offenes Umbenennen-Feld in einem Tab.
+pub struct Renaming {
+    pub(crate) tab: u64,
+    pub(crate) input: Entity<InputState>,
+    pub(crate) _events: Subscription,
+}
+
+pub struct Rui {
+    pub(crate) tabs: Vec<Tab>,
+    pub(crate) active: usize,
+    pub(crate) next_id: u64,
+    pub(crate) paths: Paths,
+    /// Zeilenumbruch gewünscht (Einstellung, gilt für neue Tabs).
+    pub(crate) wrap_pref: bool,
     pub(crate) message: SharedString,
     pub(crate) vim: Option<vim::Vim>,
     /// Beenden ist bestätigt: Das Schliessen des Fensters nicht mehr aufhalten.
     pub(crate) quitting: bool,
     /// Offener „Gehe zu Zeile“-Dialog.
     pub(crate) go_to_line: Option<Subscription>,
+    pub(crate) renaming: Option<Renaming>,
+    /// Gedrosseltes Schreiben der Sitzung.
+    pub(crate) session_save: Option<Task<()>>,
     /// Zuletzt gesetzter Fenstertitel.
     title: String,
     measured: bool,
     _subscriptions: Vec<Subscription>,
 }
 
-/// Liest eine Datei über `rui-core`. Fehlt sie, gibt es ein leeres Dokument.
-fn read(path: Option<&Path>) -> (Option<Document>, String, SharedString) {
-    match path {
-        Some(p) if p.exists() => match document::open_file(p.to_string_lossy().into(), true) {
-            Ok(mut doc) => {
-                // Den Text nicht doppelt halten: Er lebt ab hier im Rope.
-                let content = std::mem::take(&mut doc.content);
-                (Some(doc), content, SharedString::default())
-            }
-            Err(e) => (None, String::new(), e.into()),
-        },
-        _ => (None, String::new(), SharedString::default()),
-    }
-}
-
 impl Rui {
-    pub fn new(path: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let t0 = Instant::now();
-        let (doc, content, message) = read(path.as_deref());
-        let read_ms = t0.elapsed().as_millis();
-        let language = language::detect(path.as_deref(), content.lines().next().unwrap_or(""));
-        let wrap_pref = true;
-        let wrap = wrap_pref && content.len() <= WRAP_LIMIT_BYTES;
-        let t1 = Instant::now();
-        let editor = cx.new(|cx| {
-            EditorState::new(window, cx)
-                .language(language.id)
-                .line_number(true)
-                .folding(false)
-                .searchable(true)
-                .soft_wrap(wrap)
-                .default_value(content)
-        });
-        if std::env::var_os("RUI_MEASURE").is_some() {
-            eprintln!(
-                "measure read_decode_ms={read_ms} editor_state_ms={}",
-                t1.elapsed().as_millis()
-            );
-        }
-        editor.update(cx, |state, cx| state.focus(window, cx));
-        let changes = cx.subscribe(&editor, |this: &mut Self, _, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::Change) {
-                this.dirty = true;
-            }
-            cx.notify();
-        });
+    /// Öffnet die letzte Sitzung und dazu die Dateien aus `open` (z. B.
+    /// von der Kommandozeile); die letzte davon wird aktiv.
+    pub fn new(
+        paths: Paths,
+        open: Vec<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         // Hell/Dunkel des Systems live übernehmen.
         let appearance =
             cx.observe_window_appearance(window, |_, window, cx| theme::sync(Some(window), cx));
-        // Fenster schliessen: bei Ungespeichertem erst fragen.
+        // Fenster schliessen: Sitzung sichern, nur wenn das scheitert fragen.
         let weak = cx.entity().downgrade();
         window.on_window_should_close(cx, move |window, cx| {
             weak.update(cx, |this, cx| this.should_close(window, cx))
                 .unwrap_or(true)
         });
         let vim = std::env::var_os("RUI_VIM").map(|_| vim::Vim::default());
-        // Der Interceptor gilt app-weit. Mit mehreren Fenstern (Etappe 2)
-        // muss hier das Fenster verglichen werden.
+        // Der Interceptor gilt app-weit. Mit mehreren Fenstern muss hier
+        // das Fenster verglichen werden.
         let weak = cx.entity().downgrade();
         let intercept = cx.intercept_keystrokes(move |event, window, cx| {
             let _ = weak.update(cx, |this, cx| {
                 vim::Vim::on_keystroke(this, &event.keystroke, window, cx)
             });
         });
-        Self {
-            editor,
-            path,
-            doc,
-            language,
-            dirty: false,
-            wrap_pref,
-            wrap,
-            message,
+        let mut this = Self {
+            tabs: Vec::new(),
+            active: 0,
+            next_id: 1,
+            paths,
+            wrap_pref: true,
+            message: SharedString::default(),
             vim,
             quitting: false,
             go_to_line: None,
+            renaming: None,
+            session_save: None,
             title: String::new(),
             measured: false,
-            _subscriptions: vec![changes, appearance, intercept],
+            _subscriptions: vec![appearance, intercept],
+        };
+        this.restore_session(window, cx);
+        for path in open {
+            this.open_path(path, window, cx);
         }
+        if this.tabs.is_empty() {
+            this.new_tab(window, cx);
+        }
+        this.focus_active(window, cx);
+        this
     }
 
-    /// Lädt `path` (oder ein leeres, unbenanntes Dokument) in den Editor.
-    pub(crate) fn load(
-        &mut self,
-        path: Option<PathBuf>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let (doc, content, message) = read(path.as_deref());
-        if !message.is_empty() {
-            // Nicht lesbar: das bisherige Dokument bleibt offen.
-            self.message = message;
-            cx.notify();
-            return;
-        }
-        self.language = language::detect(path.as_deref(), content.lines().next().unwrap_or(""));
-        self.wrap = self.wrap_pref && content.len() <= WRAP_LIMIT_BYTES;
-        let (id, wrap) = (self.language.id, self.wrap);
-        self.editor.update(cx, |s, cx| {
-            s.set_highlighter(id, cx);
-            s.set_soft_wrap(wrap, window, cx);
-            s.set_value(content, window, cx);
-            s.focus(window, cx);
-        });
-        self.path = path;
-        self.doc = doc;
-        self.dirty = false;
-        self.message = SharedString::default();
-        cx.notify();
+    pub(crate) fn tab(&self) -> &Tab {
+        &self.tabs[self.active]
+    }
+
+    pub(crate) fn tab_mut(&mut self) -> &mut Tab {
+        &mut self.tabs[self.active]
+    }
+
+    /// Der Editor des aktiven Tabs.
+    pub(crate) fn editor(&self) -> &Entity<EditorState> {
+        &self.tab().editor
+    }
+
+    pub(crate) fn index_of(&self, id: u64) -> Option<usize> {
+        self.tabs.iter().position(|t| t.id == id)
+    }
+
+    pub(crate) fn focus_active(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.editor().update(cx, |s, cx| s.focus(window, cx));
     }
 
     fn toggle_wrap(&mut self, _: &ToggleWrap, window: &mut Window, cx: &mut Context<Self>) {
-        self.wrap_pref = !self.wrap;
-        self.wrap = self.wrap_pref;
-        let wrap = self.wrap;
-        self.editor
+        let wrap = !self.tab().wrap;
+        self.wrap_pref = wrap;
+        self.tab_mut().wrap = wrap;
+        self.editor()
             .update(cx, |s, cx| s.set_soft_wrap(wrap, window, cx));
         self.message = if wrap {
             "Zeilenumbruch an"
@@ -167,27 +164,174 @@ impl Rui {
         cx.notify();
     }
 
-    /// Speichern am eigenen Pfad (für Vims `:w`).
-    pub(crate) fn write(&mut self, cx: &App) -> Result<(), String> {
-        let path = self
-            .path
-            .clone()
-            .ok_or("Kein Dateiname – Speichern unter")?;
-        self.write_to(&path, cx)
-    }
-
-    pub(crate) fn file_name(&self) -> String {
-        self.path
-            .as_ref()
-            .and_then(|p| p.file_name())
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "Unbenannt".into())
+    fn render_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let tabs = self.tabs.iter().enumerate().map(|(ix, tab)| {
+            let active = ix == self.active;
+            let id = tab.id;
+            let renaming = self.renaming.as_ref().filter(|r| r.tab == id);
+            let label = match renaming {
+                Some(r) => div()
+                    .flex_1()
+                    .min_w(px(220.))
+                    .debug_selector(|| "tab-rename".into())
+                    .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                        if event.keystroke.key == "escape" {
+                            cx.stop_propagation();
+                            this.cancel_rename(window, cx);
+                        }
+                    }))
+                    .child(Input::new(&r.input).xsmall())
+                    .into_any_element(),
+                None => div()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .when(tab.dirty, |d| d.italic())
+                    .child(tab.file_name())
+                    .into_any_element(),
+            };
+            div()
+                .id(("tab", id))
+                .debug_selector(move || format!("tab-{ix}"))
+                .relative()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap_1p5()
+                .h_full()
+                // Beim Umbenennen darf der Tab breiter werden: Man soll den
+                // ganzen Namen sehen, den man ändert.
+                .max_w(px(if renaming.is_some() { 380. } else { 200. }))
+                .pl_2()
+                .pr_1p5()
+                .border_r_1()
+                .border_color(theme.border)
+                .whitespace_nowrap()
+                .text_color(if active {
+                    theme.tab_active_foreground
+                } else {
+                    theme.tab_foreground
+                })
+                .bg(if active { theme.tab_active } else { theme.tab })
+                .when(!active, |d| d.hover(|s| s.bg(theme.secondary_hover)))
+                // Der aktive Tab trägt die Akzentfarbe als Strich oben, nicht
+                // als Fläche – wie in 0.6.x.
+                .when(active, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .right_0()
+                            .h(px(2.))
+                            .bg(theme.primary),
+                    )
+                })
+                // Der Punkt steht immer im Layout, sonst spränge der Tab beim
+                // ersten Tastendruck in der Breite.
+                .child(
+                    div()
+                        .flex_none()
+                        .w(px(6.))
+                        .text_color(theme.primary)
+                        .child(if tab.dirty { "●" } else { "" }),
+                )
+                .child(label)
+                .child(
+                    div()
+                        .id(("tab-close", id))
+                        .debug_selector(move || format!("tab-close-{ix}"))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(18.))
+                        .rounded_sm()
+                        .text_color(theme.muted_foreground)
+                        .when(!active, |d| d.invisible())
+                        .group_hover("tab", |s| s.visible())
+                        .hover(|s| s.bg(theme.danger).text_color(theme.danger_foreground))
+                        .child("×")
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.close_tab(id, window, cx);
+                        })),
+                )
+                .group("tab")
+                .on_mouse_down(
+                    MouseButton::Middle,
+                    cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.close_tab(id, window, cx);
+                    }),
+                )
+                .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    if let Some(ix) = this.index_of(id) {
+                        this.activate(ix, window, cx);
+                        if event.click_count() == 2 {
+                            this.start_rename(window, cx);
+                        }
+                    }
+                }))
+        });
+        div()
+            .flex()
+            .flex_none()
+            .h(px(30.))
+            .bg(theme.tab_bar)
+            .border_b_1()
+            .border_color(theme.border)
+            .text_xs()
+            .child(
+                div()
+                    .id("tab-list")
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .overflow_x_scroll()
+                    .children(tabs)
+                    // Doppelklick auf die freie Fläche: neuer Tab (wie 0.6.2).
+                    .child(
+                        div()
+                            .id("tab-space")
+                            .debug_selector(|| "tab-space".into())
+                            .flex_1()
+                            .min_w(px(24.))
+                            .h_full()
+                            .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
+                                if event.click_count() == 2 {
+                                    this.new_tab(window, cx);
+                                }
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .id("tab-new")
+                    .debug_selector(|| "tab-new".into())
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .w(px(30.))
+                    .h_full()
+                    .border_l_1()
+                    .border_color(theme.border)
+                    .text_color(theme.muted_foreground)
+                    .hover(|s| s.bg(theme.secondary_hover).text_color(theme.foreground))
+                    .child("+")
+                    .on_click(cx.listener(|this, _, window, cx| this.new_tab(window, cx))),
+            )
     }
 
     fn render_status(&self, cx: &App) -> impl IntoElement {
         let theme = cx.theme();
-        let pos = self.editor.read(cx).cursor_position();
-        let (encoding, ending) = match &self.doc {
+        let tab = self.tab();
+        let pos = tab.editor.read(cx).cursor_position();
+        let (encoding, ending) = match &tab.doc {
             Some(d) => (
                 format!("{}{}", d.encoding, if d.bom { " BOM" } else { "" }),
                 format!("{:?}", d.line_ending).to_uppercase(),
@@ -217,7 +361,7 @@ impl Rui {
                     .flex_none()
                     .w(px(10.))
                     .text_color(theme.primary)
-                    .child(if self.dirty { "●" } else { "" }),
+                    .child(if tab.dirty { "●" } else { "" }),
             )
             .child(
                 div()
@@ -225,12 +369,12 @@ impl Rui {
                     .max_w(px(260.))
                     .overflow_hidden()
                     .text_ellipsis()
-                    .text_color(if self.dirty {
+                    .text_color(if tab.dirty {
                         theme.primary
                     } else {
                         theme.foreground
                     })
-                    .child(self.file_name()),
+                    .child(tab.file_name()),
             )
             .child(
                 div()
@@ -246,10 +390,10 @@ impl Rui {
                 pos.line + 1,
                 pos.character + 1
             )))
-            .child(item(self.language.name.to_string()))
+            .child(item(tab.language.name.to_string()))
             .child(item(encoding))
             .child(item(ending))
-            .when(!self.wrap, |row| row.child(item("Kein Umbruch".into())));
+            .when(!tab.wrap, |row| row.child(item("Kein Umbruch".into())));
         h_row()
             .flex_none()
             .justify_between()
@@ -276,7 +420,7 @@ impl Render for Rui {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.measured && std::env::var_os("RUI_MEASURE").is_some() {
             self.measured = true;
-            let editor = self.editor.clone();
+            let editor = self.editor().clone();
             window.on_next_frame(move |window, cx| {
                 let start = START.get().map(|s| s.elapsed().as_millis()).unwrap_or(0);
                 eprintln!(
@@ -293,16 +437,20 @@ impl Render for Rui {
                 }
             });
         }
+        let dirty = self.tab().dirty;
         let title = format!(
             "{}{} – Rui",
-            if self.dirty { "● " } else { "" },
-            self.file_name()
+            if dirty { "● " } else { "" },
+            self.tab().file_name()
         );
         if title != self.title {
             window.set_window_title(&title);
-            window.set_window_edited(self.dirty);
+            window.set_window_edited(dirty);
             self.title = title;
         }
+        // Bei einem einzigen Tab bleibt die Leiste weg (wie 0.6.x) – ausser
+        // beim Umbenennen, das in der Leiste stattfindet.
+        let show_tabs = self.tabs.len() > 1 || self.renaming.is_some();
         let theme = cx.theme();
         div()
             .id("rui")
@@ -314,16 +462,24 @@ impl Render for Rui {
             .text_color(theme.foreground)
             .on_action(cx.listener(Self::on_new))
             .on_action(cx.listener(Self::on_open))
+            .on_action(cx.listener(Self::on_quick_open))
+            .on_action(cx.listener(Self::on_show_search))
             .on_action(cx.listener(Self::on_save))
             .on_action(cx.listener(Self::on_save_as))
+            .on_action(cx.listener(Self::on_close_tab))
+            .on_action(cx.listener(Self::on_rename_tab))
+            .on_action(cx.listener(Self::on_next_tab))
+            .on_action(cx.listener(Self::on_prev_tab))
+            .on_action(cx.listener(Self::on_activate_tab))
             .on_action(cx.listener(Self::on_go_to_line))
             .on_action(cx.listener(Self::on_quit))
             .on_action(cx.listener(Self::toggle_wrap))
+            .when(show_tabs, |d| d.child(self.render_tabs(cx)))
             .child(
                 div()
                     .flex_1()
                     .min_h_0()
-                    .child(Editor::new(&self.editor).bordered(false).h_full()),
+                    .child(Editor::new(self.editor()).bordered(false).h_full()),
             )
             .child(self.render_status(cx))
     }

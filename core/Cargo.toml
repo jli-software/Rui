@@ -15,6 +15,12 @@ tempfile = "3"
 # Themes und später Einstellungen als TOML.
 serde = { version = "1", features = ["derive"] }
 toml = "0.9"
+# Sitzung als JSON (lange Texte mit allen Sonderzeichen).
+serde_json = "1"
+# Konfigurations-, Dokumente- und Benutzerordner pro Plattform.
+dirs = "6"
+# Notiznamen in Lokalzeit.
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 
 [target."cfg(windows)".dependencies]
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }

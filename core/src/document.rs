@@ -25,7 +25,7 @@ pub const LARGE_FILE_BYTES: u64 = 25 * 1024 * 1024;
 /// nicht beide erfolgreich sein können.
 static SAVE_LOCK: Mutex<()> = Mutex::new(());
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct FileVersion {
     pub modified_secs: u64,
     pub modified_nanos: u32,
@@ -47,7 +47,8 @@ pub struct SaveOutcome {
     pub version: FileVersion,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum LineEnding {
     Lf,
     Crlf,
@@ -469,9 +470,344 @@ pub fn save_file(
     write_atomic(&path_buf, &bytes, precondition)
 }
 
+/// Die aktuelle Revision einer Datei; `Ok(None)`, wenn es sie nicht gibt.
+pub fn current_file_version(path: &Path) -> Result<Option<FileVersion>, String> {
+    match fs::metadata(path) {
+        Ok(_) => file_version(path).map(Some),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
+/// Ob zwei Pfade auf dieselbe Datei zeigen (über Symlinks hinweg). Gibt es
+/// eine der beiden nicht, ist die Antwort `false`.
+pub fn same_file(first: &Path, second: &Path) -> bool {
+    match (fs::canonicalize(first), fs::canonicalize(second)) {
+        (Ok(a), Ok(b)) => {
+            if cfg!(windows) {
+                a.to_string_lossy()
+                    .eq_ignore_ascii_case(&b.to_string_lossy())
+            } else {
+                a == b
+            }
+        }
+        _ => first == second,
+    }
+}
+
+/// Zeichen, die auf Windows, macOS oder Linux in Dateinamen verboten sind
+/// oder dort nur Ärger machen.
+const FORBIDDEN_IN_NAMES: &[char] = &['<', '>', ':', '"', '/', '\\', '|', '?', '*'];
+
+/// Einen Dateinamen-Stamm brauchbar machen: verbotene und Steuerzeichen
+/// raus, Punkte und Leerraum an den Rändern weg, auf `max` Zeichen gekappt.
+/// `None` heisst: davon bleibt nichts übrig.
+pub fn sanitize_stem(stem: &str, max: usize) -> Option<String> {
+    let cleaned: String = stem
+        .chars()
+        .filter(|c| !FORBIDDEN_IN_NAMES.contains(c) && !c.is_control())
+        .collect();
+    let trimmed = cleaned.trim_matches(|c: char| c == '.' || c.is_whitespace());
+    // Kürzen kann am Ende wieder Leerraum freilegen, deshalb danach nochmal.
+    let truncated = trimmed.chars().take(max).collect::<String>();
+    let truncated = truncated.trim_end();
+    if truncated.is_empty() {
+        None
+    } else {
+        Some(truncated.to_string())
+    }
+}
+
+/// Prüft einen Dateinamen, den jemand von Hand eingibt (Umbenennen im Tab).
+///
+/// Ein reiner Name, kein Pfad: Umbenennen soll eine Datei nicht heimlich
+/// verschieben können. Verboten ist auch, was Windows ablehnt — Rui-Dateien
+/// wandern zwischen den Systemen.
+pub fn check_file_name(name: &str) -> Result<&str, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("Der Name darf nicht leer sein.".into());
+    }
+    if name.contains(['/', '\\']) || Path::new(name).components().count() != 1 {
+        return Err("Der Name darf keinen Pfad enthalten.".into());
+    }
+    if name.contains(['<', '>', ':', '"', '|', '?', '*']) {
+        return Err("Im Namen sind < > : \" | ? * nicht erlaubt.".into());
+    }
+    // Steuerzeichen sieht man im Eingabefeld nicht.
+    if name.chars().any(|c| c.is_control()) {
+        return Err("Im Namen stehen unsichtbare Steuerzeichen.".into());
+    }
+    if name.chars().all(|c| c == '.') {
+        return Err("Der Name darf nicht nur aus Punkten bestehen.".into());
+    }
+    Ok(name)
+}
+
+/// Name einer neuen Notiz: Datum und Uhrzeit ihrer Entstehung in
+/// **Lokalzeit** (`2026-12-09 1423`). Lokalzeit, nicht UTC: Eine Notiz von
+/// 23:30 trüge sonst dauerhaft das Datum des nächsten Tages.
+pub fn note_stem(created_at_ms: i64) -> String {
+    use chrono::TimeZone as _;
+    let stamp = chrono::Local
+        .timestamp_millis_opt(created_at_ms)
+        .single()
+        // Ein unbrauchbarer Zeitstempel darf keine Notiz verhindern.
+        .unwrap_or_else(chrono::Local::now)
+        .format("%Y-%m-%d %H%M")
+        .to_string();
+    sanitize_stem(&stamp, 120).unwrap_or_else(|| "Notiz".into())
+}
+
+/// Ersten freien Pfad `stem.ext`, `stem (2).ext`, … im Ordner.
+pub fn unique_note_path(folder: &Path, stem: &str, ext: &str) -> PathBuf {
+    let candidate = folder.join(format!("{stem}.{ext}"));
+    if !candidate.exists() {
+        return candidate;
+    }
+    (2..)
+        .map(|n| folder.join(format!("{stem} ({n}).{ext}")))
+        .find(|p| !p.exists())
+        .expect("unendlich viele Kandidaten")
+}
+
+/// Ergebnis von Umbenennen und Notiz-Ablage: der neue Pfad und die
+/// Revision, die die Datei danach trägt.
+#[derive(Debug, Clone)]
+pub struct Placed {
+    pub path: PathBuf,
+    pub version: FileVersion,
+}
+
+/// Legt einen noch namenlosen Puffer im Notizen-Ordner ab.
+///
+/// Der Name kommt aus dem Datum und steht ab dem ersten Speichern fest –
+/// nicht aus der ersten Zeile: Beim Scripting steht dort ein Shebang oder
+/// `#Requires`, und eine Datei, die sich beim Tippen selbst umbenennt, ist
+/// keine, mit der man arbeiten kann. Eigener Name: Umbenennen im Tab.
+pub fn save_note(
+    folder: &Path,
+    extension: &str,
+    content: String,
+    encoding: &str,
+    bom: bool,
+    line_ending: LineEnding,
+    created_at_ms: i64,
+) -> Result<Placed, String> {
+    fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+    let target = unique_note_path(folder, &note_stem(created_at_ms), extension);
+    let bytes = encode_with_endings(content, encoding, bom, line_ending)?;
+    let outcome = write_atomic(&target, &bytes, SavePrecondition::Missing)?;
+    Ok(Placed {
+        path: target,
+        version: outcome.version,
+    })
+}
+
+/// Benennt eine Datei im selben Ordner um, ohne ein bestehendes Ziel zu
+/// überschreiben, und nur, wenn sie seit `expected` unverändert ist.
+pub fn rename_file(source: &Path, name: &str, expected: &FileVersion) -> Result<Placed, String> {
+    let name = check_file_name(name)?;
+    let _guard = SAVE_LOCK
+        .lock()
+        .map_err(|_| "Interne Speichersperre ist beschädigt.".to_string())?;
+    if !source.exists() {
+        return Err("FILE_CHANGED".into());
+    }
+    verify_precondition(
+        source,
+        &SavePrecondition::Unchanged {
+            version: expected.clone(),
+        },
+    )?;
+    let folder = source
+        .parent()
+        .ok_or_else(|| format!("{}: kein übergeordneter Ordner.", source.display()))?;
+    let target = folder.join(name);
+    if target == source {
+        return Ok(Placed {
+            path: target,
+            version: expected.clone(),
+        });
+    }
+    // Nur Gross-/Kleinschreibung geändert: Auf macOS und Windows ist das
+    // dieselbe Datei, `exists()` wäre dort immer wahr.
+    let case_only =
+        target.to_string_lossy().to_lowercase() == source.to_string_lossy().to_lowercase();
+    // `fs::rename` überschreibt unter Unix wortlos und scheitert unter
+    // Windows – dieselbe Eingabe hätte je nach System zwei Ausgänge.
+    if target.exists() && !case_only {
+        return Err(format!("„{name}“ gibt es in diesem Ordner bereits."));
+    }
+    fs::rename(source, &target).map_err(|e| format!("{}: {e}", source.display()))?;
+    Ok(Placed {
+        path: target,
+        version: expected.clone(),
+    })
+}
+
+/// Schreibt einen namenlosen Puffer unter einem selbst gewählten Namen in
+/// `folder`, ohne Bestehendes zu überschreiben.
+pub fn save_named(
+    folder: &Path,
+    name: &str,
+    content: String,
+    encoding: &str,
+    bom: bool,
+    line_ending: LineEnding,
+) -> Result<Placed, String> {
+    let name = check_file_name(name)?;
+    fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+    let target = folder.join(name);
+    if target.exists() {
+        return Err(format!("„{name}“ gibt es in diesem Ordner bereits."));
+    }
+    let bytes = encode_with_endings(content, encoding, bom, line_ending)?;
+    let outcome = write_atomic(&target, &bytes, SavePrecondition::Missing)?;
+    Ok(Placed {
+        path: target,
+        version: outcome.version,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dateiname_behaelt_leerzeichen() {
+        assert_eq!(
+            sanitize_stem("2026-08-28 1423", 120),
+            Some("2026-08-28 1423".to_string())
+        );
+        assert_eq!(sanitize_stem("a:b", 120), Some("ab".to_string()));
+        assert_eq!(sanitize_stem("   ", 120), None);
+        assert_eq!(sanitize_stem("abc def", 4), Some("abc".to_string()));
+    }
+
+    #[test]
+    fn notizname_kommt_aus_der_lokalzeit() {
+        use chrono::TimeZone as _;
+        let t = chrono::Local
+            .with_ymd_and_hms(2026, 8, 28, 22, 30, 0)
+            .single()
+            .unwrap()
+            .timestamp_millis();
+        assert_eq!(note_stem(t), "2026-08-28 2230");
+    }
+
+    #[test]
+    fn notiz_bekommt_freien_namen() {
+        let dir = tempfile::tempdir().unwrap();
+        let t = chrono::Local::now().timestamp_millis();
+        let a = save_note(
+            dir.path(),
+            "md",
+            "a".into(),
+            "UTF-8",
+            false,
+            LineEnding::Lf,
+            t,
+        )
+        .unwrap();
+        let b = save_note(
+            dir.path(),
+            "md",
+            "b".into(),
+            "UTF-8",
+            false,
+            LineEnding::Lf,
+            t,
+        )
+        .unwrap();
+        assert_ne!(a.path, b.path);
+        assert!(b.path.to_string_lossy().ends_with(" (2).md"));
+        assert_eq!(fs::read_to_string(&a.path).unwrap(), "a");
+        // Ein fehlender Notizen-Ordner wird angelegt.
+        let deep = dir.path().join("neu/unten");
+        assert!(save_note(&deep, "md", "x".into(), "UTF-8", false, LineEnding::Lf, t).is_ok());
+    }
+
+    #[test]
+    fn umbenennen_bleibt_im_ordner_und_ueberschreibt_nicht() {
+        let dir = tempfile::tempdir().unwrap();
+        let quelle = dir.path().join("alt.txt");
+        fs::write(&quelle, "inhalt").unwrap();
+        let version = file_version(&quelle).unwrap();
+
+        let neu = rename_file(&quelle, "neu.ps1", &version).unwrap();
+        assert_eq!(neu.path.parent().unwrap(), dir.path());
+        assert!(neu.path.ends_with("neu.ps1"));
+        assert!(!quelle.exists());
+        assert_eq!(fs::read_to_string(&neu.path).unwrap(), "inhalt");
+
+        assert!(rename_file(&neu.path, "unten/x.txt", &neu.version).is_err());
+        assert!(rename_file(&neu.path, "  ", &neu.version).is_err());
+        assert!(rename_file(&neu.path, "mit\u{7f}steuer.md", &neu.version).is_err());
+        assert!(rename_file(&neu.path, "..", &neu.version).is_err());
+
+        fs::write(dir.path().join("besetzt.txt"), "fremd").unwrap();
+        assert!(rename_file(&neu.path, "besetzt.txt", &neu.version).is_err());
+        assert_eq!(
+            fs::read_to_string(dir.path().join("besetzt.txt")).unwrap(),
+            "fremd"
+        );
+        // Nur Grossschreibung ändern geht auch auf macOS/Windows.
+        let gross = rename_file(&neu.path, "NEU.ps1", &neu.version).unwrap();
+        assert!(gross.path.ends_with("NEU.ps1"));
+    }
+
+    #[test]
+    fn umbenennen_lehnt_fremde_aenderung_ab() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("alt.txt");
+        fs::write(&source, "basis").unwrap();
+        let expected = file_version(&source).unwrap();
+        fs::write(&source, "extern und laenger").unwrap();
+        assert_eq!(
+            rename_file(&source, "neu.txt", &expected).unwrap_err(),
+            "FILE_CHANGED"
+        );
+        assert!(source.exists());
+        assert!(!dir.path().join("neu.txt").exists());
+    }
+
+    #[test]
+    fn benannt_speichern_ueberschreibt_nicht() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("da.md"), "alt").unwrap();
+        assert!(
+            save_named(
+                dir.path(),
+                "da.md",
+                "neu".into(),
+                "UTF-8",
+                false,
+                LineEnding::Lf
+            )
+            .is_err()
+        );
+        assert_eq!(fs::read_to_string(dir.path().join("da.md")).unwrap(), "alt");
+        let ok = save_named(
+            dir.path(),
+            "frei.ps1",
+            "x".into(),
+            "UTF-8",
+            false,
+            LineEnding::Lf,
+        )
+        .unwrap();
+        assert_eq!(fs::read_to_string(ok.path).unwrap(), "x");
+    }
+
+    #[test]
+    fn gleiche_datei_ueber_symlink() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a.txt");
+        fs::write(&a, "x").unwrap();
+        assert!(same_file(&a, &dir.path().join(".").join("a.txt")));
+        assert!(!same_file(&a, &dir.path().join("b.txt")));
+    }
 
     fn temp_reste(dir: &Path) -> Vec<PathBuf> {
         fs::read_dir(dir)

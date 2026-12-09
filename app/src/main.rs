@@ -1,9 +1,12 @@
-//! Rui 1.0 – GPUI-Neubau: Start, Tastenbelegung, Messpunkte.
+//! Rui 1.0 – GPUI-Neubau: Start, Aktionen, Messpunkte.
 
+mod commands;
 mod files;
 mod languages;
+mod palette;
 #[cfg(feature = "screenshot")]
 mod screenshot;
+mod tabs;
 mod theme;
 mod view;
 mod vim;
@@ -13,15 +16,23 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use gpui_kit::component::input::{EditorState, RopeExt as _};
 use gpui_kit::*;
+use rui_core::session::Paths;
 
+pub(crate) use commands::bind_keys;
 pub(crate) use view::Rui;
 
 actions!(
     rui,
     [
-        NewFile, OpenFile, Save, SaveAs, GoToLine, Quit, ToggleVim, ToggleWrap
+        NewFile, OpenFile, QuickOpen, ShowSearch, Save, SaveAs, CloseTab, RenameTab, NextTab,
+        PrevTab, GoToLine, Quit, ToggleVim, ToggleWrap
     ]
 );
+
+/// `Cmd/Ctrl+1 … 9`: zum Tab an dieser Stelle, 9 = letzter.
+#[derive(Clone, Debug, PartialEq, Eq, Action)]
+#[action(namespace = rui, no_json)]
+pub struct ActivateTab(pub usize);
 
 /// Prozessstart (genauer: Beginn von `main`) für die Kaltstart-Messung.
 pub(crate) static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
@@ -31,36 +42,6 @@ pub(crate) fn epoch_ms() -> u128 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis())
         .unwrap_or(0)
-}
-
-/// Auf dem Mac mit Cmd, sonst mit Ctrl. Keine Alt+Buchstabe-Kürzel:
-/// Auf der Schweizer Mac-Tastatur sind das Zeichen (⌥G = @).
-fn bind_keys(cx: &mut App) {
-    let mac = cfg!(target_os = "macos");
-    cx.bind_keys([
-        KeyBinding::new(if mac { "cmd-n" } else { "ctrl-n" }, NewFile, Some("Rui")),
-        // Öffnen mit Umschalt wie in 0.6.x: Cmd/Ctrl+O wird Quick Open (Etappe 2).
-        KeyBinding::new(
-            if mac { "cmd-shift-o" } else { "ctrl-shift-o" },
-            OpenFile,
-            Some("Rui"),
-        ),
-        KeyBinding::new(if mac { "cmd-s" } else { "ctrl-s" }, Save, Some("Rui")),
-        KeyBinding::new(
-            if mac { "cmd-shift-s" } else { "ctrl-shift-s" },
-            SaveAs,
-            Some("Rui"),
-        ),
-        KeyBinding::new(if mac { "cmd-g" } else { "ctrl-g" }, GoToLine, Some("Rui")),
-        KeyBinding::new(if mac { "cmd-q" } else { "ctrl-q" }, Quit, Some("Rui")),
-        // Zeilenumbruch: auf dem Mac Ctrl+Z (Rückgängig ist Cmd+Z, ⌥Z tippt
-        // ein Zeichen), sonst Alt+Z wie in 0.6.x.
-        KeyBinding::new(
-            if mac { "ctrl-z" } else { "alt-z" },
-            ToggleWrap,
-            Some("Rui"),
-        ),
-    ]);
 }
 
 const BENCH_FRAMES: usize = 600;
@@ -139,10 +120,12 @@ pub(crate) fn scroll_bench(
 
 fn main() {
     START.get_or_init(Instant::now);
-    let path = std::env::args_os()
-        .nth(1)
+    let open: Vec<PathBuf> = std::env::args_os()
+        .skip(1)
         .map(PathBuf::from)
-        .map(|p| std::path::absolute(&p).unwrap_or(p));
+        .map(|p| std::path::absolute(&p).unwrap_or(p))
+        .collect();
+    let paths = user_paths();
 
     gpui_kit::application()
         .with_assets(gpui_kit::assets::Assets)
@@ -152,15 +135,9 @@ fn main() {
             theme::init(theme::DEFAULT_THEME, cx);
             bind_keys(cx);
             cx.on_window_closed(|cx, _| cx.quit()).detach();
-            let title: SharedString = path
-                .as_ref()
-                .and_then(|p| p.file_name())
-                .map(|n| format!("{} – Rui", n.to_string_lossy()))
-                .unwrap_or_else(|| "Rui".into())
-                .into();
             let options = WindowOptions {
                 titlebar: Some(TitlebarOptions {
-                    title: Some(title),
+                    title: Some("Rui".into()),
                     ..Default::default()
                 }),
                 window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
@@ -171,7 +148,7 @@ fn main() {
                 ..Default::default()
             };
             let opened = gpui_kit::open_window(options, cx, move |window, cx| {
-                cx.new(|cx| Rui::new(path, window, cx))
+                cx.new(|cx| Rui::new(paths, open, window, cx))
             });
             #[cfg(feature = "screenshot")]
             if let Some(target) = std::env::var_os("RUI_SCREENSHOT") {
@@ -185,15 +162,54 @@ fn main() {
         });
 }
 
+/// Ablageorte des Benutzers. Bildschirmfotos laufen in einem leeren
+/// Ordner, damit sie weder die echte Sitzung zeigen noch überschreiben.
+fn user_paths() -> Paths {
+    #[cfg(feature = "screenshot")]
+    if std::env::var_os("RUI_SCREENSHOT").is_some() && std::env::var_os("RUI_CONFIG_DIR").is_none()
+    {
+        let dir = std::env::temp_dir().join(format!("rui-shot-{}", std::process::id()));
+        return Paths::in_dir(&dir);
+    }
+    Paths::for_user()
+}
+
 #[cfg(test)]
 mod tests {
     // Kein `use super::*`: der Glob aus `gpui_kit::*` brächte GPUIs
     // `test`-Makro mit und überdeckte Rusts `#[test]`.
-    use super::{Rui, bind_keys, languages, theme, vim};
+    use super::{Rui, bind_keys, languages, tabs, theme, vim};
     use gpui_kit::{AppContext as _, Entity, TestAppContext, VisualTestContext};
-    use rui_core::document;
-    use std::path::PathBuf;
+    use rui_core::session::{Paths, Session};
+    use std::path::{Path, PathBuf};
+    use std::time::Duration;
 
+    fn setup(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            languages::init();
+            theme::init(theme::DEFAULT_THEME, cx);
+            bind_keys(cx);
+        });
+    }
+
+    /// Ein Rui-Fenster mit Konfiguration und Notizen unter `dir`.
+    fn window<'a>(
+        dir: &Path,
+        open: Vec<PathBuf>,
+        cx: &'a mut TestAppContext,
+    ) -> (Entity<Rui>, &'a mut VisualTestContext) {
+        let paths = Paths::in_dir(dir);
+        let mut rui = None;
+        let (_, vcx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| Rui::new(paths, open, window, cx));
+            rui = Some(view.clone());
+            gpui_kit::base::Root::new(view, window, cx)
+        });
+        (rui.unwrap(), vcx)
+    }
+
+    /// Öffnet `probe.txt` (ausserhalb des Notizen-Ordners) mit `text`.
     fn open<'a>(
         text: &str,
         cx: &'a mut TestAppContext,
@@ -206,143 +222,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("probe.txt");
         std::fs::write(&path, text).unwrap();
-        cx.update(|cx| {
-            gpui_kit::init(cx);
-            languages::init();
-            theme::init(theme::DEFAULT_THEME, cx);
-            bind_keys(cx);
-        });
-        let mut rui = None;
-        let p = path.clone();
-        let (_, vcx) = cx.add_window_view(|window, cx| {
-            let view = cx.new(|cx| {
-                let mut r = Rui::new(Some(p), window, cx);
-                r.vim = Some(vim::Vim::default());
-                r
-            });
-            rui = Some(view.clone());
-            gpui_kit::base::Root::new(view, window, cx)
-        });
-        (dir, path, rui.unwrap(), vcx)
+        setup(cx);
+        let (rui, vcx) = window(dir.path(), vec![path.clone()], cx);
+        (dir, path, rui, vcx)
     }
 
     fn text(rui: &Entity<Rui>, cx: &mut VisualTestContext) -> String {
-        cx.update(|_, cx| rui.read(cx).editor.read(cx).text().to_string())
-    }
-
-    #[gpui_kit::test]
-    fn vim_spike_bearbeitet_und_speichert(cx: &mut TestAppContext) {
-        let (_dir, path, rui, cx) = open("eins\nzwei\ndrei\n", cx);
-        cx.run_until_parked();
-
-        cx.simulate_keystrokes("j x");
-        assert_eq!(text(&rui, cx), "eins\nwei\ndrei\n");
-        cx.simulate_keystrokes("d d");
-        assert_eq!(text(&rui, cx), "eins\ndrei\n");
-        cx.simulate_keystrokes("i");
-        cx.simulate_input("X");
-        cx.simulate_keystrokes("escape");
-        assert_eq!(text(&rui, cx), "eins\nXdrei\n");
-        cx.simulate_keystrokes("k l l x");
-        assert_eq!(text(&rui, cx), "eis\nXdrei\n");
-        // Im Normal-Modus fügen Buchstaben nichts ein.
-        cx.simulate_keystrokes("q z");
-        assert_eq!(text(&rui, cx), "eis\nXdrei\n");
-        cx.simulate_keystrokes(": w enter");
-        cx.run_until_parked();
-        let (label, message) = cx.update(|_, cx| {
-            let r = rui.read(cx);
-            (r.vim.as_ref().unwrap().label(), r.message.clone())
-        });
-        assert_eq!(
-            std::fs::read_to_string(&path).unwrap(),
-            "eis\nXdrei\n",
-            "vim={label} message={message}"
-        );
-    }
-
-    #[gpui_kit::test]
-    fn speichern_behaelt_encoding_und_zeilenende(cx: &mut TestAppContext) {
-        let original: &[u8] = b"Gr\xfcezi\r\nZ\xfcrich\r\n";
-        let (_dir, path, rui, cx) = open("", cx);
-        std::fs::write(&path, original).unwrap();
-        // Neu laden mit windows-1252/CRLF.
-        cx.update(|window, cx| {
-            rui.update(cx, |r, cx| {
-                let doc = document::open_file(path.to_string_lossy().into(), true).unwrap();
-                let content = doc.content.clone();
-                r.doc = Some(doc);
-                r.vim = None;
-                r.editor
-                    .update(cx, |s, cx| s.set_value(content, window, cx));
-            })
-        });
-        cx.simulate_input("Hoi ");
-        cx.simulate_keystrokes(&key("cmd-s"));
-        cx.run_until_parked();
-        assert_eq!(
-            std::fs::read(&path).unwrap(),
-            b"Hoi Gr\xfcezi\r\nZ\xfcrich\r\n"
-        );
-    }
-
-    #[gpui_kit::test]
-    fn sage_theme_ist_aktiv_und_folgt_hell_dunkel(cx: &mut TestAppContext) {
-        use gpui_kit::component::{ActiveTheme as _, Theme, ThemeMode};
-        let (_dir, _path, rui, cx) = open("# Titel\n", cx);
-        cx.update(|_, cx| {
-            Theme::change(ThemeMode::Light, None, cx);
-            assert_eq!(cx.theme().theme_name().as_ref(), "Sage Light");
-            assert_eq!(cx.theme().background, gpui_kit::rgb(0xf5f7f2).into());
-            Theme::change(ThemeMode::Dark, None, cx);
-            assert_eq!(cx.theme().theme_name().as_ref(), "Sage Dark");
-            assert_eq!(cx.theme().background, gpui_kit::rgb(0x1b211c).into());
-            // Syntaxfarben kommen aus derselben Palette.
-            assert_eq!(
-                cx.theme()
-                    .highlight_theme
-                    .style
-                    .syntax
-                    .style("keyword")
-                    .unwrap()
-                    .color,
-                Some(gpui_kit::rgb(0xb3a3d1).into())
-            );
-            // probe.txt → Text, ohne Highlighting.
-            assert_eq!(rui.read(cx).language.name, "Text");
-        });
-    }
-
-    #[gpui_kit::test]
-    fn umbruch_umschalten(cx: &mut TestAppContext) {
-        let (_dir, _path, rui, cx) = open("eine Zeile\n", cx);
-        assert!(cx.update(|_, cx| rui.read(cx).wrap));
-        cx.simulate_keystrokes(if cfg!(target_os = "macos") {
-            "ctrl-z"
-        } else {
-            "alt-z"
-        });
-        assert!(cx.update(|_, cx| !rui.read(cx).wrap));
-        assert_eq!(
-            text(&rui, cx),
-            "eine Zeile\n",
-            "Ctrl+Z darf nicht rückgängig machen"
-        );
-    }
-
-    /// Wie `open`, aber ohne Vim (Tippen geht direkt in den Editor).
-    fn open_plain<'a>(
-        text: &str,
-        cx: &'a mut TestAppContext,
-    ) -> (
-        tempfile::TempDir,
-        PathBuf,
-        Entity<Rui>,
-        &'a mut VisualTestContext,
-    ) {
-        let (dir, path, rui, vcx) = open(text, cx);
-        vcx.update(|_, cx| rui.update(cx, |r, _| r.vim = None));
-        (dir, path, rui, vcx)
+        cx.update(|_, cx| rui.read(cx).editor().read(cx).text().to_string())
     }
 
     fn key(mac: &str) -> String {
@@ -367,46 +253,166 @@ mod tests {
         cx.run_until_parked();
     }
 
+    /// Wartezeit für Selbst-Speichern und Sitzung durchlaufen lassen.
+    fn settle(cx: &mut VisualTestContext) {
+        cx.executor()
+            .advance_clock(tabs::SESSION_DELAY + Duration::from_millis(100));
+        cx.run_until_parked();
+    }
+
+    fn double_click(cx: &mut VisualTestContext, position: gpui_kit::Point<gpui_kit::Pixels>) {
+        use gpui_kit::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent};
+        cx.simulate_click(position, Modifiers::default());
+        cx.simulate_event(MouseDownEvent {
+            position,
+            modifiers: Modifiers::default(),
+            button: MouseButton::Left,
+            click_count: 2,
+            first_mouse: false,
+        });
+        cx.simulate_event(MouseUpEvent {
+            position,
+            modifiers: Modifiers::default(),
+            button: MouseButton::Left,
+            click_count: 2,
+        });
+        cx.run_until_parked();
+    }
+
+    fn tab_count(rui: &Entity<Rui>, cx: &mut VisualTestContext) -> usize {
+        cx.update(|_, cx| rui.read(cx).tabs.len())
+    }
+
     #[gpui_kit::test]
-    fn neu_fragt_bei_ungespeichertem_und_verwirft_auf_wunsch(cx: &mut TestAppContext) {
-        let (_dir, path, rui, cx) = open_plain("alt\n", cx);
+    fn vim_spike_bearbeitet_und_speichert(cx: &mut TestAppContext) {
+        let (_dir, path, rui, cx) = open("eins\nzwei\ndrei\n", cx);
+        cx.update(|_, cx| rui.update(cx, |r, _| r.vim = Some(vim::Vim::default())));
+        cx.run_until_parked();
+
+        cx.simulate_keystrokes("j x");
+        assert_eq!(text(&rui, cx), "eins\nwei\ndrei\n");
+        cx.simulate_keystrokes("d d");
+        assert_eq!(text(&rui, cx), "eins\ndrei\n");
+        cx.simulate_keystrokes("i");
+        cx.simulate_input("X");
+        cx.simulate_keystrokes("escape");
+        assert_eq!(text(&rui, cx), "eins\nXdrei\n");
+        cx.simulate_keystrokes("k l l x");
+        assert_eq!(text(&rui, cx), "eis\nXdrei\n");
+        // Im Normal-Modus fügen Buchstaben nichts ein.
+        cx.simulate_keystrokes("q z");
+        assert_eq!(text(&rui, cx), "eis\nXdrei\n");
+        cx.simulate_keystrokes(": w enter");
+        cx.run_until_parked();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "eis\nXdrei\n");
+        // `:q` schliesst den Tab; übrig bleibt ein leerer.
+        cx.simulate_keystrokes(": q enter");
+        cx.run_until_parked();
+        assert_eq!(tab_count(&rui, cx), 1);
+        assert!(cx.update(|_, cx| rui.read(cx).tab().path.is_none()));
+    }
+
+    #[gpui_kit::test]
+    fn speichern_behaelt_encoding_und_zeilenende(cx: &mut TestAppContext) {
+        let original: &[u8] = b"Gr\xfcezi\r\nZ\xfcrich\r\n";
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("alt.txt");
+        std::fs::write(&path, original).unwrap();
+        setup(cx);
+        let (rui, cx) = window(dir.path(), vec![path.clone()], cx);
+        assert_eq!(text(&rui, cx), "Grüezi\nZürich\n");
+        cx.simulate_input("Hoi ");
+        cx.simulate_keystrokes(&key("cmd-s"));
+        cx.run_until_parked();
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            b"Hoi Gr\xfcezi\r\nZ\xfcrich\r\n"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn sage_theme_ist_aktiv_und_folgt_hell_dunkel(cx: &mut TestAppContext) {
+        use gpui_kit::component::{ActiveTheme as _, Theme, ThemeMode};
+        let (_dir, _path, rui, cx) = open("# Titel\n", cx);
+        cx.update(|_, cx| {
+            Theme::change(ThemeMode::Light, None, cx);
+            assert_eq!(cx.theme().theme_name().as_ref(), "Sage Light");
+            assert_eq!(cx.theme().background, gpui_kit::rgb(0xf5f7f2).into());
+            Theme::change(ThemeMode::Dark, None, cx);
+            assert_eq!(cx.theme().theme_name().as_ref(), "Sage Dark");
+            assert_eq!(cx.theme().background, gpui_kit::rgb(0x1b211c).into());
+            assert_eq!(
+                cx.theme()
+                    .highlight_theme
+                    .style
+                    .syntax
+                    .style("keyword")
+                    .unwrap()
+                    .color,
+                Some(gpui_kit::rgb(0xb3a3d1).into())
+            );
+            // probe.txt → Text, ohne Highlighting.
+            assert_eq!(rui.read(cx).tab().language.name, "Text");
+        });
+    }
+
+    #[gpui_kit::test]
+    fn umbruch_umschalten(cx: &mut TestAppContext) {
+        let (_dir, _path, rui, cx) = open("eine Zeile\n", cx);
+        assert!(cx.update(|_, cx| rui.read(cx).tab().wrap));
+        cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+            "ctrl-z"
+        } else {
+            "alt-z"
+        });
+        assert!(cx.update(|_, cx| !rui.read(cx).tab().wrap));
+        assert_eq!(
+            text(&rui, cx),
+            "eine Zeile\n",
+            "Ctrl+Z darf nicht rückgängig machen"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn tab_schliessen_fragt_bei_ungespeicherter_datei(cx: &mut TestAppContext) {
+        let (_dir, path, rui, cx) = open("alt\n", cx);
         cx.simulate_input("neu ");
-        assert!(cx.update(|_, cx| rui.read(cx).dirty));
-        cx.simulate_keystrokes(&key("cmd-n"));
+        assert!(cx.update(|_, cx| rui.read(cx).tab().dirty));
+        cx.simulate_keystrokes(&key("cmd-w"));
         assert!(has_dialog(cx), "Rückfrage fehlt");
         // Abbrechen: alles bleibt.
         click(cx, "unsaved-cancel");
         assert!(!has_dialog(cx));
         assert_eq!(text(&rui, cx), "neu alt\n");
-        // Nicht speichern: leeres, unbenanntes Dokument, Datei unverändert.
-        cx.simulate_keystrokes(&key("cmd-n"));
+        // Nicht speichern: Tab weg, ein leerer bleibt, Datei unverändert.
+        cx.simulate_keystrokes(&key("cmd-w"));
         click(cx, "unsaved-discard");
         assert_eq!(text(&rui, cx), "");
         cx.update(|_, cx| {
             let r = rui.read(cx);
-            assert!(r.path.is_none() && !r.dirty);
-            assert_eq!(r.language.name, "Text");
+            assert_eq!(r.tabs.len(), 1);
+            assert!(r.tab().path.is_none() && !r.tab().dirty);
         });
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "alt\n");
     }
 
     #[gpui_kit::test]
     fn speichern_in_der_rueckfrage_speichert_zuerst(cx: &mut TestAppContext) {
-        let (_dir, path, rui, cx) = open_plain("alt\n", cx);
+        let (_dir, path, rui, cx) = open("alt\n", cx);
         cx.simulate_input("neu ");
-        cx.simulate_keystrokes(&key("cmd-n"));
+        cx.simulate_keystrokes(&key("cmd-w"));
         click(cx, "unsaved-save");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "neu alt\n");
         assert_eq!(text(&rui, cx), "");
     }
 
     #[gpui_kit::test]
-    fn unbenannt_speichern_fragt_nach_pfad_und_erkennt_sprache(cx: &mut TestAppContext) {
-        let (dir, _path, rui, cx) = open_plain("", cx);
+    fn speichern_unter_fragt_nach_pfad_und_erkennt_sprache(cx: &mut TestAppContext) {
+        let (dir, _path, rui, cx) = open("", cx);
         cx.simulate_keystrokes(&key("cmd-n"));
         cx.simulate_input("# Titel");
         let target = dir.path().join("neu.md");
-        cx.simulate_keystrokes(&key("cmd-s"));
+        cx.simulate_keystrokes(&key("cmd-shift-s"));
         cx.run_until_parked();
         assert!(cx.did_prompt_for_new_path());
         let t = target.clone();
@@ -415,15 +421,15 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "# Titel");
         cx.update(|_, cx| {
             let r = rui.read(cx);
-            assert_eq!(r.path.as_deref(), Some(target.as_path()));
-            assert_eq!(r.language.name, "Markdown");
-            assert!(!r.dirty);
+            assert_eq!(r.tab().path.as_deref(), Some(target.as_path()));
+            assert_eq!(r.tab().language.name, "Markdown");
+            assert!(!r.tab().dirty);
         });
     }
 
     #[gpui_kit::test]
-    fn oeffnen_laedt_ueber_den_systemdialog(cx: &mut TestAppContext) {
-        let (dir, _path, rui, cx) = open_plain("", cx);
+    fn oeffnen_kommt_in_einen_neuen_tab(cx: &mut TestAppContext) {
+        let (dir, path, rui, cx) = open("eins\n", cx);
         let other = dir.path().join("skript.ps1");
         std::fs::write(&other, "Get-Item .\n").unwrap();
         cx.simulate_keystrokes(&key("cmd-shift-o"));
@@ -434,14 +440,278 @@ mod tests {
         assert_eq!(text(&rui, cx), "Get-Item .\n");
         cx.update(|_, cx| {
             let r = rui.read(cx);
-            assert_eq!(r.language.name, "PowerShell");
-            assert!(!r.dirty);
+            assert_eq!(r.tabs.len(), 2);
+            assert_eq!(r.tab().language.name, "PowerShell");
+        });
+        // Dieselbe Datei nochmals: kein dritter Tab, nur hinspringen.
+        cx.update(|window, cx| rui.update(cx, |r, cx| r.open_path(path.clone(), window, cx)));
+        assert_eq!(tab_count(&rui, cx), 2);
+        assert_eq!(text(&rui, cx), "eins\n");
+    }
+
+    #[gpui_kit::test]
+    fn tabs_haben_eigenen_text_cursor_und_undo(cx: &mut TestAppContext) {
+        let (_dir, _path, rui, cx) = open("", cx);
+        cx.simulate_input("erster");
+        cx.simulate_keystrokes(&key("cmd-t"));
+        cx.simulate_input("zweiter");
+        assert_eq!(tab_count(&rui, cx), 2);
+        cx.simulate_keystrokes("ctrl-tab");
+        assert_eq!(text(&rui, cx), "erster");
+        cx.simulate_keystrokes(&key("cmd-z"));
+        assert_eq!(text(&rui, cx), "");
+        cx.simulate_keystrokes(&key("cmd-2"));
+        assert_eq!(
+            text(&rui, cx),
+            "zweiter",
+            "Undo darf den anderen Tab nicht treffen"
+        );
+        cx.simulate_keystrokes("ctrl-shift-tab");
+        assert_eq!(cx.update(|_, cx| rui.read(cx).active), 0);
+        cx.simulate_keystrokes(&key("cmd-9"));
+        assert_eq!(cx.update(|_, cx| rui.read(cx).active), 1);
+    }
+
+    #[gpui_kit::test]
+    fn unbenannter_tab_wird_von_selbst_zur_notiz(cx: &mut TestAppContext) {
+        let (dir, _path, rui, cx) = open("", cx);
+        cx.simulate_keystrokes(&key("cmd-n"));
+        cx.simulate_input("Einkaufen: Milch");
+        settle(cx);
+        let notes = dir.path().join("notes");
+        let files: Vec<_> = std::fs::read_dir(&notes)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        assert_eq!(files.len(), 1, "{files:?}");
+        let note = &files[0];
+        assert!(note.extension().is_some_and(|e| e == "md"));
+        assert_eq!(std::fs::read_to_string(note).unwrap(), "Einkaufen: Milch");
+        cx.update(|_, cx| {
+            let r = rui.read(cx);
+            assert_eq!(r.tab().path.as_deref(), Some(note.as_path()));
+            assert!(!r.tab().dirty);
+            assert_eq!(r.tab().language.name, "Markdown");
+        });
+        // Weiterschreiben speichert wieder von selbst.
+        cx.simulate_input(", Brot");
+        settle(cx);
+        assert_eq!(
+            std::fs::read_to_string(note).unwrap(),
+            "Einkaufen: Milch, Brot"
+        );
+        // Eine Notiz schliesst ohne Rückfrage.
+        cx.simulate_keystrokes(&key("cmd-w"));
+        assert!(!has_dialog(cx));
+    }
+
+    #[gpui_kit::test]
+    fn leere_tabs_hinterlassen_keine_dateien(cx: &mut TestAppContext) {
+        let (dir, _path, _rui, cx) = open("", cx);
+        cx.simulate_keystrokes(&key("cmd-n"));
+        cx.simulate_input("   ");
+        settle(cx);
+        cx.simulate_keystrokes(&key("cmd-w"));
+        settle(cx);
+        assert!(
+            !dir.path().join("notes").exists()
+                || std::fs::read_dir(dir.path().join("notes")).unwrap().count() == 0
+        );
+    }
+
+    #[gpui_kit::test]
+    fn sitzung_kommt_mit_ungespeichertem_wieder(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a.ps1");
+        let b = dir.path().join("b.txt");
+        std::fs::write(&a, "Get-Item .\n").unwrap();
+        std::fs::write(&b, "bleibt\n").unwrap();
+        setup(cx);
+        {
+            let (rui, vcx) = window(dir.path(), vec![a.clone(), b.clone()], cx);
+            vcx.simulate_keystrokes(&key("cmd-1"));
+            vcx.simulate_input("# neu\n");
+            vcx.simulate_keystrokes(&key("cmd-n"));
+            vcx.simulate_input("Notiz");
+            vcx.simulate_keystrokes(&key("cmd-1"));
+            // Beenden: keine Rückfrage, die Sitzung hält alles.
+            let closed =
+                vcx.update(|window, cx| rui.update(cx, |r, cx| r.should_close(window, cx)));
+            assert!(closed);
+            assert!(!has_dialog(vcx));
+        }
+        // Die Datei selbst ist unverändert – nicht automatisch gespeichert.
+        assert_eq!(std::fs::read_to_string(&a).unwrap(), "Get-Item .\n");
+        let session = Session::load(&Paths::in_dir(dir.path()).session_file());
+        assert_eq!(session.tabs.len(), 3);
+        assert_eq!(session.active, 0);
+
+        let (rui, vcx) = window(dir.path(), vec![], cx);
+        vcx.update(|_, cx| {
+            let r = rui.read(cx);
+            assert_eq!(r.tabs.len(), 3);
+            assert_eq!(r.active, 0);
+            assert!(r.tab().dirty);
+            assert_eq!(r.tab().language.name, "PowerShell");
+            assert_eq!(
+                r.editor().read(cx).text().to_string(),
+                "# neu\nGet-Item .\n"
+            );
+            // Cursor steht, wo er war.
+            assert_eq!(r.editor().read(cx).cursor_position().line, 1);
+            assert!(!r.tabs[1].dirty);
+            // Die namenlose Notiz liegt inzwischen im Notizen-Ordner.
+            assert!(
+                r.tabs[2]
+                    .path
+                    .as_ref()
+                    .unwrap()
+                    .starts_with(dir.path().join("notes"))
+            );
+            assert_eq!(r.tabs[2].editor.read(cx).text().to_string(), "Notiz");
+        });
+        // Speichern schreibt den wiederhergestellten Stand.
+        vcx.simulate_keystrokes(&key("cmd-s"));
+        assert_eq!(std::fs::read_to_string(&a).unwrap(), "# neu\nGet-Item .\n");
+    }
+
+    #[gpui_kit::test]
+    fn sitzung_ueberschreibt_keine_fremde_aenderung(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a.txt");
+        std::fs::write(&a, "basis\n").unwrap();
+        setup(cx);
+        {
+            let (rui, vcx) = window(dir.path(), vec![a.clone()], cx);
+            vcx.simulate_input("mein ");
+            vcx.update(|window, cx| rui.update(cx, |r, cx| r.should_close(window, cx)));
+        }
+        std::fs::write(&a, "fremd und anders\n").unwrap();
+        let (rui, vcx) = window(dir.path(), vec![], cx);
+        assert_eq!(text(&rui, vcx), "mein basis\n");
+        assert!(vcx.update(|_, cx| rui.read(cx).message.contains("Von aussen geändert")));
+        vcx.simulate_keystrokes(&key("cmd-s"));
+        assert_eq!(std::fs::read_to_string(&a).unwrap(), "fremd und anders\n");
+        assert!(vcx.update(|_, cx| rui.read(cx).message.contains("von aussen")));
+    }
+
+    #[gpui_kit::test]
+    fn umbenennen_im_tab(cx: &mut TestAppContext) {
+        let (dir, path, rui, cx) = open("Write-Host 1\n", cx);
+        cx.simulate_keystrokes("f2");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("tab-rename").is_some(), "Feld fehlt");
+        // Markiert ist der Name ohne Endung: Tippen ersetzt nur ihn.
+        cx.simulate_input("skript");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert!(dir.path().join("skript.txt").exists());
+        cx.simulate_keystrokes("f2");
+        cx.run_until_parked();
+        cx.simulate_keystrokes(&key("cmd-a"));
+        cx.simulate_input("skript.ps1");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        let target = dir.path().join("skript.ps1");
+        assert!(!path.exists());
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "Write-Host 1\n");
+        cx.update(|_, cx| {
+            let r = rui.read(cx);
+            assert!(r.renaming.is_none());
+            assert_eq!(r.tab().path.as_deref(), Some(target.as_path()));
+            assert_eq!(r.tab().language.name, "PowerShell");
+        });
+        // Ein belegter Name: nichts passiert, das Feld bleibt offen.
+        std::fs::write(dir.path().join("da.txt"), "fremd").unwrap();
+        cx.simulate_keystrokes("f2");
+        cx.run_until_parked();
+        cx.simulate_keystrokes(&key("cmd-a"));
+        cx.simulate_input("da.txt");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("da.txt")).unwrap(),
+            "fremd"
+        );
+        assert!(cx.update(|_, cx| rui.read(cx).renaming.is_some()));
+    }
+
+    #[gpui_kit::test]
+    fn doppelklick_auf_tab_benennt_um_und_auf_leere_flaeche_gibt_neuen_tab(
+        cx: &mut TestAppContext,
+    ) {
+        let (_dir, _path, rui, cx) = open("x", cx);
+        cx.simulate_keystrokes(&key("cmd-n"));
+        cx.run_until_parked();
+        assert_eq!(tab_count(&rui, cx), 2);
+        let space = cx.debug_bounds("tab-space").expect("Tab-Leiste fehlt");
+        double_click(cx, space.center());
+        assert_eq!(tab_count(&rui, cx), 3);
+        // Einfacher Klick wechselt nur.
+        let first = cx.debug_bounds("tab-0").unwrap();
+        cx.simulate_click(first.center(), gpui_kit::Modifiers::default());
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            assert_eq!(rui.read(cx).active, 0);
+            assert!(rui.read(cx).renaming.is_none());
+        });
+        double_click(cx, first.center());
+        cx.update(|_, cx| {
+            let r = rui.read(cx);
+            assert_eq!(r.active, 0);
+            assert!(r.renaming.is_some());
         });
     }
 
     #[gpui_kit::test]
+    fn quick_open_findet_und_oeffnet(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let notes = dir.path().join("notes");
+        std::fs::create_dir_all(notes.join("careum")).unwrap();
+        std::fs::write(notes.join("careum/Deploy-Paket.ps1"), "Start-ADTProcess\n").unwrap();
+        std::fs::write(notes.join("Einkauf.md"), "Milch\n").unwrap();
+        setup(cx);
+        let (rui, cx) = window(dir.path(), vec![], cx);
+        cx.simulate_keystrokes(&key("cmd-o"));
+        cx.run_until_parked();
+        assert!(has_dialog(cx));
+        cx.simulate_input("dpl");
+        cx.run_until_parked();
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert!(!has_dialog(cx));
+        assert_eq!(text(&rui, cx), "Start-ADTProcess\n");
+        assert_eq!(tab_count(&rui, cx), 1, "der leere Tab wird ersetzt");
+    }
+
+    #[gpui_kit::test]
+    fn suche_cmd_k_fuehrt_befehle_aus(cx: &mut TestAppContext) {
+        let (_dir, _path, rui, cx) = open("x\n", cx);
+        cx.simulate_keystrokes(&key("cmd-k"));
+        cx.run_until_parked();
+        assert!(has_dialog(cx));
+        cx.simulate_input("umbruch");
+        cx.run_until_parked();
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert!(!has_dialog(cx));
+        assert!(cx.update(|_, cx| !rui.read(cx).tab().wrap));
+        // Englische Begriffe finden dieselben Befehle.
+        cx.simulate_keystrokes(&key("cmd-k"));
+        cx.run_until_parked();
+        cx.simulate_input("new tab");
+        cx.run_until_parked();
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert_eq!(tab_count(&rui, cx), 2);
+        // Danach tippt man wieder im Editor.
+        cx.simulate_input("weiter");
+        assert_eq!(text(&rui, cx), "weiter");
+    }
+
+    #[gpui_kit::test]
     fn gehe_zu_zeile(cx: &mut TestAppContext) {
-        let (_dir, _path, rui, cx) = open_plain("eins\nzwei\ndrei\nvier\n", cx);
+        let (_dir, _path, rui, cx) = open("eins\nzwei\ndrei\nvier\n", cx);
         cx.simulate_keystrokes(&key("cmd-g"));
         cx.run_until_parked();
         assert!(has_dialog(cx));
@@ -449,20 +719,30 @@ mod tests {
         cx.simulate_keystrokes("enter");
         cx.run_until_parked();
         assert!(!has_dialog(cx));
-        let pos = cx.update(|_, cx| rui.read(cx).editor.read(cx).cursor_position());
+        let pos = cx.update(|_, cx| rui.read(cx).editor().read(cx).cursor_position());
         assert_eq!((pos.line, pos.character), (2, 1));
-        // Der Text bleibt unberührt.
         assert_eq!(text(&rui, cx), "eins\nzwei\ndrei\nvier\n");
     }
 
     #[gpui_kit::test]
-    fn fenster_schliessen_fragt_bei_ungespeichertem(cx: &mut TestAppContext) {
-        let (_dir, _path, rui, cx) = open_plain("x", cx);
-        let clean = cx.update(|window, cx| rui.update(cx, |r, cx| r.should_close(window, cx)));
-        assert!(clean, "ohne Änderungen darf das Fenster zu");
+    fn beenden_sichert_die_sitzung_statt_zu_fragen(cx: &mut TestAppContext) {
+        let (dir, _path, rui, cx) = open("x", cx);
         cx.simulate_input("y");
-        let dirty = cx.update(|window, cx| rui.update(cx, |r, cx| r.should_close(window, cx)));
-        assert!(!dirty);
+        let closed = cx.update(|window, cx| rui.update(cx, |r, cx| r.should_close(window, cx)));
+        assert!(closed);
+        assert!(!has_dialog(cx));
+        let session = Session::load(&Paths::in_dir(dir.path()).session_file());
+        assert_eq!(session.tabs[0].unsaved.as_deref(), Some("yx"));
+    }
+
+    #[gpui_kit::test]
+    fn beenden_fragt_wenn_die_sitzung_nicht_geschrieben_werden_kann(cx: &mut TestAppContext) {
+        let (dir, _path, rui, cx) = open("x", cx);
+        // Wo der Konfigurationsordner hin soll, liegt eine Datei.
+        std::fs::write(dir.path().join("config"), "kein Ordner").unwrap();
+        cx.simulate_input("y");
+        let closed = cx.update(|window, cx| rui.update(cx, |r, cx| r.should_close(window, cx)));
+        assert!(!closed);
         assert!(has_dialog(cx));
     }
 
@@ -488,5 +768,25 @@ mod tests {
                 .collect::<Vec<_>>()
         });
         assert!(offending.is_empty(), "Alt+Zeichen belegt: {offending:?}");
+    }
+
+    /// Jeder Befehl der `Cmd/Ctrl+K`-Suche hat ein gültiges Kürzel, und
+    /// kein Kürzel ist doppelt vergeben.
+    #[test]
+    fn befehlstabelle_ist_eindeutig() {
+        use super::commands::COMMANDS;
+        let mut seen = std::collections::HashSet::new();
+        for command in COMMANDS {
+            for key in command.mac.iter().chain(command.other) {
+                assert!(
+                    gpui_kit::Keystroke::parse(key).is_ok(),
+                    "{key} in {}",
+                    command.label
+                );
+            }
+            for key in command.keys() {
+                assert!(seen.insert(*key), "{key} doppelt ({})", command.label);
+            }
+        }
     }
 }

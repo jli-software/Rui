@@ -4,7 +4,9 @@
 //! Textur und speichert sie, dann beendet sich Rui. Das geht auch bei
 //! gesperrtem Bildschirm oder über eine Fernverbindung, wo macOS keine
 //! Bilder liefert. `RUI_APPEARANCE=dark|light` wählt hell oder dunkel,
-//! `RUI_SHOT_ACTION=unsaved|goto` öffnet vorher einen Dialog.
+//! `RUI_SHOT_ACTION=unsaved|goto|search|quickopen|rename` öffnet vorher
+//! einen Dialog. Ohne `RUI_CONFIG_DIR` läuft Rui dabei in einem leeren
+//! Ordner (keine echte Sitzung).
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -27,10 +29,14 @@ pub fn after_open(
                 cx.update_window(window, |_, window, cx| {
                     rui.update(cx, |this, cx| match action.as_str() {
                         "unsaved" => {
-                            this.dirty = true;
-                            this.guard(After::New, window, cx);
+                            this.tab_mut().dirty = true;
+                            let id = this.tab().id;
+                            this.ask_unsaved(After::Close(id), window, cx);
                         }
                         "goto" => window.dispatch_action(Box::new(crate::GoToLine), cx),
+                        "search" => window.dispatch_action(Box::new(crate::ShowSearch), cx),
+                        "quickopen" => window.dispatch_action(Box::new(crate::QuickOpen), cx),
+                        "rename" => this.start_rename(window, cx),
                         _ => {}
                     })
                 })?;

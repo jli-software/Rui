@@ -1,26 +1,27 @@
-//! Datei-Grundfunktionen: Neu, Öffnen, Speichern, Speichern unter, die
-//! Rückfrage bei ungespeicherten Änderungen und „Gehe zu Zeile“.
+//! Datei-Grundfunktionen: Neu, Öffnen, Speichern, Speichern unter,
+//! Beenden, die Rückfrage bei ungespeicherten Änderungen und „Gehe zu Zeile“.
 //!
 //! Pfade wählt der Systemdialog. Die Rückfrage ist ein Dialog im
 //! Rui-Fenster (gpui-kit), kein Systemdialog: Er sieht aus wie Rui und
 //! hat drei klare Knöpfe.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Position, RopeExt as _};
 use gpui_kit::*;
-use rui_core::document::{self, Document, SavePrecondition};
 
+use crate::tabs::{redetect, write_tab};
 use crate::view::Rui;
 use crate::{GoToLine, NewFile, OpenFile, Quit, Save, SaveAs};
 
 /// Was nach der Rückfrage (oder ohne sie) geschehen soll.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum After {
-    New,
-    Open(PathBuf),
+    /// Den Tab schliessen.
+    Close(u64),
+    /// Rui beenden.
     Quit,
 }
 
@@ -42,64 +43,75 @@ pub fn parse_line_target(input: &str) -> Option<(u32, u32)> {
 
 impl Rui {
     pub(crate) fn on_new(&mut self, _: &NewFile, window: &mut Window, cx: &mut Context<Self>) {
-        self.guard(After::New, window, cx);
+        self.new_tab(window, cx);
     }
 
     pub(crate) fn on_open(&mut self, _: &OpenFile, window: &mut Window, cx: &mut Context<Self>) {
         let rx = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
-            multiple: false,
+            multiple: true,
             prompt: None,
         });
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = rx.await else {
                 return;
             };
-            let Some(path) = paths.into_iter().next() else {
-                return;
-            };
             let _ = this.update_in(cx, |this, window, cx| {
-                this.guard(After::Open(path), window, cx)
+                for path in paths {
+                    this.open_path(path, window, cx);
+                }
             });
         })
         .detach();
     }
 
     pub(crate) fn on_save(&mut self, _: &Save, window: &mut Window, cx: &mut Context<Self>) {
-        self.save_then(None, window, cx);
+        let id = self.tab().id;
+        self.save_then(id, None, window, cx);
     }
 
     pub(crate) fn on_save_as(&mut self, _: &SaveAs, window: &mut Window, cx: &mut Context<Self>) {
-        self.save_as_then(None, window, cx);
+        let id = self.tab().id;
+        self.save_as_then(id, None, window, cx);
     }
 
     pub(crate) fn on_quit(&mut self, _: &Quit, window: &mut Window, cx: &mut Context<Self>) {
-        self.guard(After::Quit, window, cx);
+        self.try_quit(window, cx);
     }
 
-    /// Fenster schliessen (roter Knopf, Alt+F4): bei Ungespeichertem erst fragen.
+    /// Fenster schliessen (roter Knopf, Alt+F4) wie Beenden.
     pub(crate) fn should_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.quitting || !self.dirty {
+        if self.quitting {
             return true;
         }
-        self.guard(After::Quit, window, cx);
-        false
+        self.try_quit(window, cx);
+        self.quitting
     }
 
-    /// Führt `after` aus; bei ungespeicherten Änderungen erst nach Rückfrage.
-    pub(crate) fn guard(&mut self, after: After, window: &mut Window, cx: &mut Context<Self>) {
-        if self.dirty {
-            self.ask_unsaved(after, window, cx);
-        } else {
-            self.proceed(after, window, cx);
+    /// Beenden ohne Rückfrage: Notizen sind gespeichert, alles andere
+    /// steht in der Sitzung. Nur wenn die Sitzung nicht geschrieben werden
+    /// konnte, fragt Rui – sonst ginge Ungespeichertes verloren.
+    pub(crate) fn try_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.prepare_quit(cx) {
+            Ok(()) => self.proceed(After::Quit, window, cx),
+            Err(e) => {
+                self.message = format!("Sitzung nicht gesichert: {e}").into();
+                let dirty = self.tabs.iter().position(|t| t.dirty);
+                match dirty {
+                    Some(ix) => {
+                        self.activate(ix, window, cx);
+                        self.ask_unsaved(After::Quit, window, cx);
+                    }
+                    None => self.proceed(After::Quit, window, cx),
+                }
+            }
         }
     }
 
-    fn proceed(&mut self, after: After, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn proceed(&mut self, after: After, window: &mut Window, cx: &mut Context<Self>) {
         match after {
-            After::New => self.load(None, window, cx),
-            After::Open(path) => self.load(Some(path), window, cx),
+            After::Close(id) => self.remove_tab(id, window, cx),
             After::Quit => {
                 self.quitting = true;
                 cx.quit();
@@ -107,13 +119,20 @@ impl Rui {
         }
     }
 
-    /// Die Rückfrage im eigenen Fenster: Speichern, Nicht speichern, Abbrechen.
-    fn ask_unsaved(&mut self, after: After, window: &mut Window, cx: &mut Context<Self>) {
+    /// Die Rückfrage im eigenen Fenster für den aktiven Tab: Speichern,
+    /// Nicht speichern, Abbrechen.
+    pub(crate) fn ask_unsaved(
+        &mut self,
+        after: After,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if window.has_active_dialog(cx) {
             return;
         }
         let weak = cx.entity().downgrade();
-        let name = self.file_name();
+        let name = self.tab().file_name();
+        let id = self.tab().id;
         window.open_dialog(cx, move |dialog, _, _| {
             let (save, discard) = (weak.clone(), weak.clone());
             let (after_save, after_discard) = (after.clone(), after.clone());
@@ -158,7 +177,7 @@ impl Rui {
                                         window.close_dialog(cx);
                                         let after = after_save.clone();
                                         let _ = save.update(cx, |this, cx| {
-                                            this.save_then(Some(after), window, cx)
+                                            this.save_then(id, Some(after), window, cx)
                                         });
                                     }),
                             ),
@@ -167,15 +186,42 @@ impl Rui {
         });
     }
 
-    /// Speichert und führt danach `then` aus. Ohne Dateinamen: Speichern unter.
-    fn save_then(&mut self, then: Option<After>, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(path) = self.path.clone() else {
-            self.save_as_then(then, window, cx);
+    /// Speichert den Tab `id` und führt danach `then` aus. Ohne Dateinamen:
+    /// als Notiz in den Notizen-Ordner (eigener Name: Umbenennen oder
+    /// Speichern unter).
+    pub(crate) fn save_then(
+        &mut self,
+        id: u64,
+        then: Option<After>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(ix) = self.index_of(id) else {
             return;
         };
-        match self.write_to(&path, cx) {
+        let result = match self.tabs[ix].path.clone() {
+            Some(path) => write_tab(&mut self.tabs[ix], &path, cx),
+            None => {
+                // Auch ein leerer Tab wird auf Wunsch gespeichert.
+                self.tabs[ix].dirty = true;
+                if self.tabs[ix]
+                    .editor
+                    .read(cx)
+                    .text()
+                    .to_string()
+                    .trim()
+                    .is_empty()
+                {
+                    self.save_as_then(id, then, window, cx);
+                    return;
+                }
+                self.autosave_now(id, cx)
+            }
+        };
+        match result {
             Ok(()) => {
                 self.message = "Gespeichert".into();
+                self.schedule_session_save(cx);
                 if let Some(after) = then {
                     self.proceed(after, window, cx);
                 }
@@ -185,16 +231,25 @@ impl Rui {
         cx.notify();
     }
 
-    fn save_as_then(&mut self, then: Option<After>, window: &mut Window, cx: &mut Context<Self>) {
-        let dir = self
+    pub(crate) fn save_as_then(
+        &mut self,
+        id: u64,
+        then: Option<After>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(ix) = self.index_of(id) else {
+            return;
+        };
+        let tab = &self.tabs[ix];
+        let dir = tab
             .path
             .as_deref()
             .and_then(Path::parent)
             .map(Path::to_path_buf)
-            .or_else(|| std::env::current_dir().ok())
-            .unwrap_or_default();
-        let name = match &self.path {
-            Some(_) => self.file_name(),
+            .unwrap_or_else(|| self.paths.notes_dir.clone());
+        let name = match &tab.path {
+            Some(_) => tab.file_name(),
             None => "Unbenannt.txt".into(),
         };
         let rx = cx.prompt_for_new_path(&dir, Some(&name));
@@ -203,10 +258,16 @@ impl Rui {
                 return;
             };
             let _ = this.update_in(cx, |this, window, cx| {
-                match this.write_to(&path, cx) {
+                let Some(ix) = this.index_of(id) else {
+                    return;
+                };
+                let tab = &mut this.tabs[ix];
+                match write_tab(tab, &path, cx) {
                     Ok(()) => {
-                        this.set_path(path, cx);
+                        tab.path = Some(path);
+                        redetect(tab, cx);
                         this.message = "Gespeichert".into();
+                        this.schedule_session_save(cx);
                         if let Some(after) = then {
                             this.proceed(after, window, cx);
                         }
@@ -219,63 +280,6 @@ impl Rui {
         .detach();
     }
 
-    /// Neuer Pfad nach „Speichern unter“: Sprache neu erkennen.
-    fn set_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        let first = self.editor.read(cx).text().slice_line(0).to_string();
-        self.language = rui_core::language::detect(Some(&path), &first);
-        let id = self.language.id;
-        self.editor.update(cx, |s, cx| s.set_highlighter(id, cx));
-        self.path = Some(path);
-    }
-
-    /// Schreibt über `rui-core` nach `path`: Encoding, BOM und Zeilenende
-    /// des Dokuments bleiben erhalten. Am eigenen Pfad werden fremde
-    /// Änderungen abgewiesen; ein neuer Pfad (Speichern unter) darf eine
-    /// Datei ersetzen, das hat der Systemdialog schon bestätigt.
-    pub(crate) fn write_to(&mut self, path: &Path, cx: &App) -> Result<(), String> {
-        let content = self.editor.read(cx).text().to_string();
-        let same_file = self.path.as_deref() == Some(path);
-        let (encoding, bom, line_ending) = match &self.doc {
-            Some(d) => (d.encoding.clone(), d.bom, d.line_ending),
-            None => (
-                "UTF-8".to_string(),
-                false,
-                document::LineEnding::platform_default(),
-            ),
-        };
-        let precondition = match &self.doc {
-            Some(d) if same_file && d.path.is_some() => SavePrecondition::Unchanged {
-                version: d.version.clone(),
-            },
-            _ if path.exists() => SavePrecondition::Any,
-            _ => SavePrecondition::Missing,
-        };
-        let outcome = document::save_file(
-            path.to_string_lossy().into(),
-            content,
-            encoding.clone(),
-            bom,
-            line_ending,
-            precondition,
-        )
-        .map_err(|e| match e.as_str() {
-            "FILE_CHANGED" => "Nicht gespeichert: Die Datei wurde von aussen geändert".to_string(),
-            _ => e,
-        })?;
-        self.doc = Some(Document {
-            path: Some(path.to_string_lossy().into()),
-            content: String::new(),
-            encoding,
-            bom,
-            line_ending,
-            read_only: false,
-            mtime_ms: outcome.mtime_ms,
-            version: outcome.version,
-        });
-        self.dirty = false;
-        Ok(())
-    }
-
     /// „Gehe zu Zeile“: kleiner Dialog mit einem Feld, Enter springt.
     pub(crate) fn on_go_to_line(
         &mut self,
@@ -286,15 +290,15 @@ impl Rui {
         if window.has_active_dialog(cx) {
             return;
         }
-        let pos = self.editor.read(cx).cursor_position();
-        let lines = self.editor.read(cx).text().lines_len();
+        let pos = self.editor().read(cx).cursor_position();
+        let lines = self.editor().read(cx).text().lines_len();
         let input = cx.new(|cx| {
             InputState::new(window, cx).placeholder(format!(
                 "Zeile (1–{lines}), auch Zeile:Spalte – jetzt {}",
                 pos.line + 1
             ))
         });
-        let editor = self.editor.clone();
+        let editor = self.editor().clone();
         let subscription =
             cx.subscribe_in(&input, window, move |this, input, event, window, cx| {
                 if let InputEvent::PressEnter { .. } = event {
