@@ -6,6 +6,24 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.0-alpha.9] — 2026-12-09 (branch `gpui`, not released)
+
+Stage 5, third part: the Tauri version leaves the branch.
+
+### Removed
+- The Tauri/CodeMirror code of Rui 0.6.x (`src/`, `src-tauri/`,
+  `package.json`, Vite and TypeScript config, the npm scripts and the old
+  `ci.yml`/`release.yml`). Rui is now only the Cargo workspace `core` +
+  `app`. 0.6.x stays on `main` until 1.0 replaces it.
+
+### Changed
+- README rewritten for 1.0: a fast, simple editor for macOS, Linux and
+  Windows; installation per platform, `rui` in the terminal, default app,
+  themes, keyboard, where Rui keeps its files, building. New screenshots,
+  rendered by Rui itself (`--features screenshot`).
+- `scripts/install-from-source.sh` builds and installs on macOS and Linux
+  through the same `install.sh` as the release.
+
 ## [1.0.0-alpha.8] — 2026-12-09 (branch `gpui`, not released)
 
 Stage 5, second part: installers for all three platforms.

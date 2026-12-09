@@ -1,12 +1,11 @@
-# Rui 1.0 – GPUI-Neubau. Der Tauri-Teil (src-tauri/) bleibt bis zur
-# Ablösungs-Etappe ein eigenes Projekt und gehört nicht zum Workspace.
+# Rui: `core` (Dateien, Encoding, Einstellungen – ohne GUI) und `app`
+# (GPUI-Oberfläche, Binary `rui`).
 [workspace]
 resolver = "3"
 members = ["core", "app"]
-exclude = ["src-tauri"]
 
 [workspace.package]
-version = "1.0.0-alpha.8"
+version = "1.0.0-alpha.9"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/jli-software/Rui"

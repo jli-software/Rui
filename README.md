@@ -4,137 +4,162 @@
 
 # Rui
 
-**A focused text editor for Windows and Linux**, with optional Vim keybindings
-and a built-in way to learn them.
+**A fast, simple text editor for macOS, Linux and Windows.**
 
-[![Release](https://img.shields.io/github/v/release/jli-software/Rui?style=flat-square&color=94b489&label=release)](https://github.com/jli-software/Rui/releases)
-[![Build](https://img.shields.io/github/actions/workflow/status/jli-software/Rui/release.yml?style=flat-square&color=94b489&label=build)](https://github.com/jli-software/Rui/actions/workflows/release.yml)
+[![Release](https://img.shields.io/github/v/release/jli-software/Rui?style=flat-square&color=94b489&label=release&include_prereleases)](https://github.com/jli-software/Rui/releases)
+[![Build](https://img.shields.io/github/actions/workflow/status/jli-software/Rui/build.yml?style=flat-square&color=94b489&label=build)](https://github.com/jli-software/Rui/actions/workflows/build.yml)
 [![Licence](https://img.shields.io/badge/licence-MIT-94b489?style=flat-square)](LICENSE)
-[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-94b489?style=flat-square)](https://github.com/jli-software/Rui/releases)
+[![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-94b489?style=flat-square)](https://github.com/jli-software/Rui/releases)
 
 </div>
 
 ![Rui with a PowerShell script open](assets/screenshots/editor.png)
 
-Rui is deliberately another text editor. It does not try to replace an IDE or
-win a feature checklist. Its job is smaller: open plain-text files quickly,
-edit them reliably, and feel the same on Windows and Linux.
+Rui opens text files instantly, looks good doing it and stays out of the way.
+Notes, scripts, logs and config files – the things you open many times a day
+and want to read and change *now*, not after an IDE has woken up.
 
-The interface is **English by default**. German is available under
-**Settings → General → Interface language** and switches immediately.
+- **Fast.** One native binary, drawn on the GPU – no browser engine inside.
+  First frame after about 130 ms, around 70 MB of memory, a 50 MB log opens
+  in a quarter of a second and scrolls smoothly.
+- **Simple.** Tabs, find and replace, go to line, one search for everything
+  (`Cmd/Ctrl+K`). No IDE: no language server, no debugger, no terminal.
+- **Nothing gets lost.** Rui reopens what was open, including text you never
+  saved. New tabs save themselves as notes; other files are written only when
+  you press `Cmd/Ctrl+S`.
+- **Reads what it opens.** PowerShell, Bash and Markdown with care, plus Rust,
+  Go, Python, C#, JavaScript, TypeScript, JSON, YAML, TOML, HTML/XML and more.
+  Encoding (UTF-8, BOM, Windows-1252 …) and line endings survive a save.
+- **Beautiful.** Eleven themes in light and dark, your own themes as small
+  TOML files, live preview. On [Omarchy](https://omarchy.org) Rui can follow
+  the active system theme.
 
-I built Rui because I wanted one focused editor on both platforms. Windows
-Notepad is too limited for the way I work, while a full IDE is often more than
-I need. I also wanted a practical way to use and learn Vim-style editing
-without making Neovim itself my everyday Windows editor.
-
-That scope is intentional: no debugger, no LSP, no completion and no terminal.
-Rui is a compact place for notes, snippets, scripts, logs and files you want to
-inspect before they go anywhere else.
+The interface is in English or German (following the system by default).
 
 ## Install
 
-**Linux** — one line, no repository, no root:
+**macOS (Apple Silicon) and Linux (x86_64, aarch64)** – one line, no root:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/jli-software/Rui/main/install.sh | bash
 ```
 
-Installs into your home directory and adds `rui file.txt` to your terminal.
-Remove again with `~/.local/share/rui/install.sh --uninstall`.
+On macOS this puts `Rui.app` into Applications, on Linux into your home
+directory with a launcher entry. Remove it with the same line and
+`bash -s -- --uninstall` at the end.
 
-**Windows** — from [Releases](https://github.com/jli-software/Rui/releases):
+**Windows** – from [Releases](https://github.com/jli-software/Rui/releases):
 
 | File | What it is |
 |---|---|
-| `rui-setup.exe` | NSIS installer (per-user) |
-| `rui.exe` | portable, runs without installing |
-| `rui-setup.msi` | MSI, for Intune/GPO |
+| `rui-setup.exe` | Setup, for you only – no admin rights needed |
+| `rui-setup.msi` | For all users, e.g. via Intune or GPO (`msiexec /i rui-setup.msi /qn`) |
+| `rui.exe` | Portable, runs without installing |
 
-Not code-signed, so SmartScreen warns on first launch (*More info* → *Run
-anyway*). macOS is untested.
+There is also a `.dmg` for macOS. Rui is not code-signed yet: Windows
+SmartScreen warns on first launch (*More info* → *Run anyway*), and the `.dmg`
+needs *System Settings → Privacy & Security → Open Anyway* once. The
+`install.sh` way avoids that on macOS.
 
-## Focused by design
+## In the terminal
 
-- Syntax highlighting for 16 languages, loaded on demand
-- Find & replace, go to line, undo/redo, folding, line numbers
-- Command palette (`Ctrl+Shift+P`) instead of a menu bar
-- System clipboard shortcuts, word wrap toggle (`Alt+Z`)
-- Clickable status bar — file name, position, language, encoding
+```bash
+rui notes.md deploy.ps1   # open files as tabs
+rui .                     # search the files of this folder
+rui --help
+```
 
-![Quick Open, filtering the notes folder](assets/screenshots/quick-open.png)
+If Rui is already running, files open as tabs in its window – from the
+terminal, a double click or *Open with*. A file that is already open just
+comes to the front.
 
-- **Tabs**, each keeping its own cursor, folds and undo history
-- **Rename in the tab** — `F2` or double click the name
-- **Quick Open** (`Ctrl+O`) — fuzzy search across your folders
-- Saves only when told to — `Ctrl+S` or `:w`, autosave is opt-in
+Every installer sets up the `rui` command. For the portable `rui.exe` or an
+app you only dragged into Applications: `Cmd/Ctrl+K` → *Install terminal
+command `rui`*.
 
-![The dialog before unsaved changes are lost](assets/screenshots/unsaved.png)
+## Default app for text files
 
-Every question Rui asks happens inside the window, in Rui's own colours —
-never a system dialog landing somewhere else.
+Rui registers for text, Markdown, PowerShell, shell, config and source files,
+so it shows up under *Open with*. No system lets an app make itself the
+default – choose it once:
 
-## Vim as an option — and a learning path
+- **Windows:** right-click a file → *Open with* → *Choose another app* → Rui →
+  *Always*. Or `Cmd/Ctrl+K` → *Make Rui the default app …* opens the default
+  apps settings. For `.ps1` this replaces the editor, so a double click
+  never runs a script.
+- **macOS:** select a file → *Get Info* → *Open with: Rui* → *Change All*.
+- **Linux:** in the file manager, or `xdg-mime default rui.desktop text/plain`.
 
-Vim mode is off by default. Turn it on when you want it; the normal Rui
-shortcuts keep working alongside it. `Ctrl+K` opens a searchable shortcut
-sheet grouped by modes, movement, editing, search, clipboard and commands, so
-the keybindings are available while you learn them instead of living in a
-separate manual.
+## One search for everything
 
-![The shortcut sheet, split into category tabs](assets/screenshots/shortcuts.png)
+![Cmd/Ctrl+K: all commands with their shortcuts](assets/screenshots/search.png)
 
-![Visual line mode, with the mode in the status bar](assets/screenshots/vim.png)
+`Cmd/Ctrl+K` finds every command and shows its shortcut, in any word order,
+in English or German – and by shortcut, as you type it (`f2`, `ctrl+tab`).
+Quick Open (`Cmd/Ctrl+O`) finds files in your notes folder and next to the open
+file.
 
-Normal, insert, visual and replace mode are supported, with the current mode
-shown in the status bar. `:w`, `:wq`, `:tabnew`, `:set number` and friends go
-through Rui's own save and open paths, so encoding survives them. The same
-setup works on Windows and Linux.
+![Quick Open](assets/screenshots/quick-open.png)
 
-## At home on Omarchy
+## Themes
 
-On [Omarchy](https://omarchy.org), Rui derives its colours from the active
-theme and follows a theme change while it is running — no restart, no
-second configuration to keep in sync.
+![Choosing a theme with live preview](assets/screenshots/themes.png)
 
-![Rui following the active Omarchy theme through Tokyo Night, Gruvbox, Everforest, Kanagawa, Catppuccin Latte and Nord](assets/screenshots/omarchy-themes.gif)
+Sage (the default), Catppuccin, Dracula, Everforest, Gruvbox, Kanagawa, Nord,
+One, Rosé Pine, Solarized and Tokyo Night. Light and dark follow the system
+unless you pick one. Your own themes are `.toml` files in the `themes` folder
+next to `settings.toml` – see [docs/themes.md](docs/themes.md).
 
-Outside Omarchy, Rui's Sage palette follows the system in light and dark mode.
-
-![The same editor in the light palette](assets/screenshots/light.png)
+![Settings, light](assets/screenshots/settings.png)
 
 ## Keyboard
 
+On macOS with `Cmd`, on Windows and Linux with `Ctrl`.
+
 | Shortcut | Action |
 |---|---|
-| `Ctrl+Shift+P` | Command palette |
-| `Ctrl+O` | Quick Open |
-| `Ctrl+N` / `Ctrl+S` / `Ctrl+Shift+S` | New / Save / Save as |
-| `F2` | Rename the file |
-| `Ctrl+F` / `Ctrl+G` | Find and replace / Go to line |
-| `Ctrl+Shift+C` / `Ctrl+Shift+A` / `Ctrl+Shift+V` | Copy selection / Copy whole file / Paste |
-| `Alt+Z` | Word wrap on or off |
-| `Ctrl+T` / `Ctrl+W` / `Ctrl+Tab` | New tab / Close tab / Next tab |
-| `Ctrl+K` | Keyboard shortcuts |
-| `Ctrl+I` | Settings |
+| `Cmd/Ctrl+K` | Search commands and shortcuts |
+| `Cmd/Ctrl+N` or `+T` | New tab |
+| `Cmd/Ctrl+O` | Quick Open |
+| `Cmd/Ctrl+Shift+O` | Open (system dialog) |
+| `Cmd/Ctrl+S` / `Cmd/Ctrl+Shift+S` | Save / Save as |
+| `F2` | Rename the file in its tab |
+| `Cmd/Ctrl+W` | Close tab |
+| `Ctrl+Tab` / `Cmd/Ctrl+1 … 9` | Next tab / tab by number |
+| `Cmd/Ctrl+F` | Find (replace: `Cmd+Shift+F` / `Ctrl+H`) |
+| `Cmd/Ctrl+G` | Go to line (`120` or `120:5`) |
+| `Ctrl+Z` (macOS) / `Alt+Z` | Word wrap on or off |
+| `Cmd/Ctrl+I` | Settings |
 
-With Vim keybindings on, everything Vim binds works in the text area
-alongside Rui's own `Ctrl` shortcuts — `Ctrl+K` shows the full list.
+## Where Rui keeps things
+
+| | macOS | Linux | Windows |
+|---|---|---|---|
+| Settings, session, themes | `~/Library/Application Support/Rui` | `~/.config/rui` | `%APPDATA%\Rui` |
+| Notes (new tabs) | `Rui` in Documents | `Rui` in Documents | `Rui` in Documents |
+
+The notes folder can be changed in the settings. All options:
+[docs/settings.md](docs/settings.md).
 
 ## Build
 
 ```bash
-npm ci
-npm run tauri dev              # run it
-cd src-tauri && cargo test     # tests
+cargo run -p rui -- file.txt            # run it
+cargo test --workspace                  # tests
+cargo build --release -p rui            # target/release/rui
+./scripts/install-from-source.sh        # build and install (macOS, Linux)
 ```
 
-Build through the Tauri CLI, not `cargo build --release` — a plain Cargo
-build loads the dev server instead of the bundled frontend.
+Linux needs the usual graphics headers (see `.github/workflows/build.yml`).
+The packages are built by GitHub Actions for every push; a tag `v*` publishes
+them. Packaging scripts: `scripts/package-{linux,macos}.sh`,
+`scripts/package-windows.ps1` (Inno Setup 6 and WiX 5).
 
-Stack: [Tauri 2](https://tauri.app) + [CodeMirror 6](https://codemirror.net)
-+ Rust for file I/O, encoding and window behaviour.
+Rui is written in Rust on GPUI, the GPU-rendered UI framework from
+[Zed](https://zed.dev), with the editor component of
+[gpui-kit](https://crates.io/crates/gpui-kit). Rui 0.6 was a Tauri app;
+1.0 is a rewrite that kept its file handling, settings and look.
 
 ## Licence
 
-MIT — see [LICENSE](LICENSE).
+MIT – see [LICENSE](LICENSE).
