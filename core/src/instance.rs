@@ -106,7 +106,14 @@ pub fn start(config_dir: &Path, request: &Request) -> Start {
     if let Err(e) = fs::create_dir_all(config_dir) {
         return Start::Alone(format!("{}: {e}", config_dir.display()));
     }
-    let lock = match File::create(config_dir.join("instance.lock")) {
+    // Ohne Kürzen öffnen: Unter Windows darf eine fremd gesperrte Datei
+    // nicht abgeschnitten werden.
+    let lock = match File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(config_dir.join("instance.lock"))
+    {
         Ok(file) => file,
         Err(e) => return Start::Alone(format!("instance.lock: {e}")),
     };
