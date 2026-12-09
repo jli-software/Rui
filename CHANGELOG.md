@@ -6,6 +6,26 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.0-alpha.3] — 2026-12-09 (branch `gpui`, not released)
+
+Stage 1, second half: file basics. Stage 1 is complete.
+
+### Added
+- New (`Cmd/Ctrl+N`), Open (`Cmd/Ctrl+Shift+O`, system dialog; plain
+  `Cmd/Ctrl+O` stays free for Quick Open), Save As (`Cmd/Ctrl+Shift+S`).
+  Saving an untitled document asks for a path; the language is detected
+  again from the new name.
+- Unsaved changes: New, Open, Quit (`Cmd/Ctrl+Q`) and closing the window ask
+  first in a Rui dialog (Save / Don't Save / Cancel), not a system dialog.
+  Vim's `:q` refuses with unsaved changes, `:q!` discards them.
+- Go to line (`Cmd/Ctrl+G`): `120` or `120:5`.
+- Search and replace from the editor component (`Cmd/Ctrl+F`;
+  replace `Cmd+Shift+F` on macOS, `Ctrl+H` elsewhere), styled by the theme.
+- Window title shows the file name and `●` when unsaved; macOS marks the
+  close button as edited.
+- Saving over a file that changed on disk is refused with a clear message.
+- `docs/themes.md`: theme roles and how to add a theme.
+
 ## [1.0.0-alpha.2] — 2026-12-09 (branch `gpui`, not released)
 
 Stage 1, first half: theme foundation, languages, wrap, status bar.

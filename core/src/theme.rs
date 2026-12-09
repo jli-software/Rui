@@ -127,7 +127,10 @@ impl ThemeFamily {
             return Err("Theme ohne Namen".into());
         }
         if family.light.is_none() && family.dark.is_none() {
-            return Err(format!("Theme {:?} hat weder [light] noch [dark]", family.name));
+            return Err(format!(
+                "Theme {:?} hat weder [light] noch [dark]",
+                family.name
+            ));
         }
         for (appearance, palette) in family.variants() {
             for (role, value) in palette.roles() {
@@ -222,10 +225,25 @@ pub fn parse_hex(hex: &str) -> Option<Rgba> {
     match text.len() {
         3 => {
             let d = |i: usize| u8::from_str_radix(&text[i..i + 1], 16).ok().map(|v| v * 17);
-            Some(Rgba { r: d(0)?, g: d(1)?, b: d(2)?, a: 255 })
+            Some(Rgba {
+                r: d(0)?,
+                g: d(1)?,
+                b: d(2)?,
+                a: 255,
+            })
         }
-        6 => Some(Rgba { r: byte(0)?, g: byte(2)?, b: byte(4)?, a: 255 }),
-        8 => Some(Rgba { r: byte(0)?, g: byte(2)?, b: byte(4)?, a: byte(6)? }),
+        6 => Some(Rgba {
+            r: byte(0)?,
+            g: byte(2)?,
+            b: byte(4)?,
+            a: 255,
+        }),
+        8 => Some(Rgba {
+            r: byte(0)?,
+            g: byte(2)?,
+            b: byte(4)?,
+            a: byte(6)?,
+        }),
         _ => None,
     }
 }
@@ -235,7 +253,11 @@ pub fn mix(a: &str, b: &str, t: f32) -> String {
     let (Some(x), Some(y)) = (parse_hex(a), parse_hex(b)) else {
         return a.to_string();
     };
-    let ch = |p: u8, q: u8| (p as f32 + (q as f32 - p as f32) * t).round().clamp(0., 255.) as u8;
+    let ch = |p: u8, q: u8| {
+        (p as f32 + (q as f32 - p as f32) * t)
+            .round()
+            .clamp(0., 255.) as u8
+    };
     Rgba {
         r: ch(x.r, y.r),
         g: ch(x.g, y.g),
@@ -248,7 +270,9 @@ pub fn mix(a: &str, b: &str, t: f32) -> String {
 /// Dieselbe Farbe mit Deckkraft `alpha` (0–1).
 pub fn with_alpha(color: &str, alpha: f32) -> String {
     match parse_hex(color) {
-        Some(c) => c.with_alpha((alpha.clamp(0., 1.) * 255.).round() as u8).to_hex(),
+        Some(c) => c
+            .with_alpha((alpha.clamp(0., 1.) * 255.).round() as u8)
+            .to_hex(),
         None => color.to_string(),
     }
 }
@@ -257,7 +281,11 @@ pub fn with_alpha(color: &str, alpha: f32) -> String {
 fn luminance(c: Rgba) -> f32 {
     let ch = |v: u8| {
         let s = v as f32 / 255.;
-        if s <= 0.039_28 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
+        if s <= 0.039_28 {
+            s / 12.92
+        } else {
+            ((s + 0.055) / 1.055).powf(2.4)
+        }
     };
     0.2126 * ch(c.r) + 0.7152 * ch(c.g) + 0.0722 * ch(c.b)
 }
@@ -285,10 +313,18 @@ mod tests {
                 let c = contrast(&p.text, &p.bg);
                 assert!(c >= 4.5, "{} {appearance:?}: text/bg {c:.1}", family.name);
                 let c = contrast(&p.accent_text, &p.accent);
-                assert!(c >= 3.0, "{} {appearance:?}: accent_text {c:.1}", family.name);
+                assert!(
+                    c >= 3.0,
+                    "{} {appearance:?}: accent_text {c:.1}",
+                    family.name
+                );
                 // Gedämpfter Text auf den Leisten: mindestens 3:1.
                 let c = contrast(&p.muted, &p.surface);
-                assert!(c >= 3.0, "{} {appearance:?}: muted/surface {c:.1}", family.name);
+                assert!(
+                    c >= 3.0,
+                    "{} {appearance:?}: muted/surface {c:.1}",
+                    family.name
+                );
             }
         }
     }
@@ -304,7 +340,10 @@ mod tests {
     #[test]
     fn fehlende_auspraegung_faellt_auf_die_andere() {
         let sage = builtin().remove(0);
-        let only_dark = ThemeFamily { light: None, ..sage };
+        let only_dark = ThemeFamily {
+            light: None,
+            ..sage
+        };
         let (appearance, p) = only_dark.palette(Appearance::Light);
         assert_eq!(appearance, Appearance::Dark);
         assert_eq!(p.bg, "#1b211c");

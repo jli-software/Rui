@@ -20,7 +20,9 @@ pub struct Language {
 pub const PLAIN: Language = Language {
     id: "text",
     name: "Text",
-    extensions: &["txt", "text", "log", "out", "err", "trace", "csv", "tsv", "nfo"],
+    extensions: &[
+        "txt", "text", "log", "out", "err", "trace", "csv", "tsv", "nfo",
+    ],
 };
 
 /// Alle Sprachen. Die Reihenfolge ist die der Anzeige.
@@ -41,8 +43,16 @@ pub static LANGUAGES: &[Language] = &[
         name: "Shell",
         extensions: &["sh", "bash", "zsh", "ksh", "command"],
     },
-    Language { id: "rust", name: "Rust", extensions: &["rs"] },
-    Language { id: "go", name: "Go", extensions: &["go"] },
+    Language {
+        id: "rust",
+        name: "Rust",
+        extensions: &["rs"],
+    },
+    Language {
+        id: "go",
+        name: "Go",
+        extensions: &["go"],
+    },
     Language {
         id: "python",
         name: "Python",
@@ -53,8 +63,16 @@ pub static LANGUAGES: &[Language] = &[
         name: "JSON",
         extensions: &["json", "jsonc", "json5", "webmanifest", "geojson"],
     },
-    Language { id: "yaml", name: "YAML", extensions: &["yaml", "yml"] },
-    Language { id: "toml", name: "TOML", extensions: &["toml"] },
+    Language {
+        id: "yaml",
+        name: "YAML",
+        extensions: &["yaml", "yml"],
+    },
+    Language {
+        id: "toml",
+        name: "TOML",
+        extensions: &["toml"],
+    },
     // INI hat keine eigene Grammatik; die von TOML liest Abschnitte,
     // Schlüssel und Kommentare von INI-Dateien ordentlich.
     Language {
@@ -62,7 +80,11 @@ pub static LANGUAGES: &[Language] = &[
         name: "INI",
         extensions: &["ini", "cfg", "conf", "properties", "env", "inf", "reg"],
     },
-    Language { id: "csharp", name: "C#", extensions: &["cs", "csx"] },
+    Language {
+        id: "csharp",
+        name: "C#",
+        extensions: &["cs", "csx"],
+    },
     Language {
         id: "javascript",
         name: "JavaScript",
@@ -74,7 +96,11 @@ pub static LANGUAGES: &[Language] = &[
         extensions: &["ts", "mts", "cts", "tsx"],
     },
     // SQL ohne Highlighting: Die Grammatik allein kostete ~13 MB Binary.
-    Language { id: "text", name: "SQL", extensions: &["sql"] },
+    Language {
+        id: "text",
+        name: "SQL",
+        extensions: &["sql"],
+    },
     Language {
         id: "html",
         name: "HTML",
@@ -89,8 +115,16 @@ pub static LANGUAGES: &[Language] = &[
             "admx", "adml",
         ],
     },
-    Language { id: "diff", name: "Diff", extensions: &["diff", "patch"] },
-    Language { id: "make", name: "Makefile", extensions: &["mk", "mak"] },
+    Language {
+        id: "diff",
+        name: "Diff",
+        extensions: &["diff", "patch"],
+    },
+    Language {
+        id: "make",
+        name: "Makefile",
+        extensions: &["mk", "mak"],
+    },
 ];
 
 fn by_name(name: &str) -> &'static Language {
@@ -144,7 +178,10 @@ pub fn detect(path: Option<&Path>, first_line: &str) -> &'static Language {
             && !stem.is_empty()
         {
             let ext = ext.to_ascii_lowercase();
-            if let Some(lang) = LANGUAGES.iter().find(|l| l.extensions.contains(&ext.as_str())) {
+            if let Some(lang) = LANGUAGES
+                .iter()
+                .find(|l| l.extensions.contains(&ext.as_str()))
+            {
                 return lang;
             }
         }

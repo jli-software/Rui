@@ -1,5 +1,6 @@
 //! Rui 1.0 – GPUI-Neubau: Start, Tastenbelegung, Messpunkte.
 
+mod files;
 mod languages;
 mod theme;
 mod view;
@@ -13,7 +14,12 @@ use gpui_kit::*;
 
 pub(crate) use view::Rui;
 
-actions!(rui, [Save, Quit, ToggleVim, ToggleWrap]);
+actions!(
+    rui,
+    [
+        NewFile, OpenFile, Save, SaveAs, GoToLine, Quit, ToggleVim, ToggleWrap
+    ]
+);
 
 /// Prozessstart (genauer: Beginn von `main`) für die Kaltstart-Messung.
 pub(crate) static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
@@ -30,11 +36,28 @@ pub(crate) fn epoch_ms() -> u128 {
 fn bind_keys(cx: &mut App) {
     let mac = cfg!(target_os = "macos");
     cx.bind_keys([
+        KeyBinding::new(if mac { "cmd-n" } else { "ctrl-n" }, NewFile, Some("Rui")),
+        // Öffnen mit Umschalt wie in 0.6.x: Cmd/Ctrl+O wird Quick Open (Etappe 2).
+        KeyBinding::new(
+            if mac { "cmd-shift-o" } else { "ctrl-shift-o" },
+            OpenFile,
+            Some("Rui"),
+        ),
         KeyBinding::new(if mac { "cmd-s" } else { "ctrl-s" }, Save, Some("Rui")),
-        KeyBinding::new(if mac { "cmd-q" } else { "ctrl-q" }, Quit, None),
+        KeyBinding::new(
+            if mac { "cmd-shift-s" } else { "ctrl-shift-s" },
+            SaveAs,
+            Some("Rui"),
+        ),
+        KeyBinding::new(if mac { "cmd-g" } else { "ctrl-g" }, GoToLine, Some("Rui")),
+        KeyBinding::new(if mac { "cmd-q" } else { "ctrl-q" }, Quit, Some("Rui")),
         // Zeilenumbruch: auf dem Mac Ctrl+Z (Rückgängig ist Cmd+Z, ⌥Z tippt
         // ein Zeichen), sonst Alt+Z wie in 0.6.x.
-        KeyBinding::new(if mac { "ctrl-z" } else { "alt-z" }, ToggleWrap, Some("Rui")),
+        KeyBinding::new(
+            if mac { "ctrl-z" } else { "alt-z" },
+            ToggleWrap,
+            Some("Rui"),
+        ),
     ]);
 }
 
@@ -45,7 +68,12 @@ const BENCH_FRAMES: usize = 600;
 /// Scrollleiste. Gemessen wird die CPU-Zeit von `Window::draw` (Layout,
 /// Prepaint, Paint bis zur fertigen Szene), unabhängig von VSync: Auf einem
 /// gesperrten oder verdeckten Bildschirm liefert macOS keine Frames.
-pub(crate) fn scroll_bench(editor: Entity<EditorState>, step: f64, window: &mut Window, cx: &mut App) {
+pub(crate) fn scroll_bench(
+    editor: Entity<EditorState>,
+    step: f64,
+    window: &mut Window,
+    cx: &mut App,
+) {
     window
         .spawn(cx, async move |cx| {
             let mut times = Vec::with_capacity(BENCH_FRAMES);
@@ -153,8 +181,8 @@ mod tests {
     // Kein `use super::*`: der Glob aus `gpui_kit::*` brächte GPUIs
     // `test`-Makro mit und überdeckte Rusts `#[test]`.
     use super::{Rui, bind_keys, languages, theme, vim};
-    use rui_core::document;
     use gpui_kit::{AppContext as _, Entity, TestAppContext, VisualTestContext};
+    use rui_core::document;
     use std::path::PathBuf;
 
     fn open<'a>(
@@ -241,11 +269,7 @@ mod tests {
             })
         });
         cx.simulate_input("Hoi ");
-        cx.simulate_keystrokes(if cfg!(target_os = "macos") {
-            "cmd-s"
-        } else {
-            "ctrl-s"
-        });
+        cx.simulate_keystrokes(&key("cmd-s"));
         cx.run_until_parked();
         assert_eq!(
             std::fs::read(&path).unwrap(),
@@ -266,7 +290,13 @@ mod tests {
             assert_eq!(cx.theme().background, gpui_kit::rgb(0x1b211c).into());
             // Syntaxfarben kommen aus derselben Palette.
             assert_eq!(
-                cx.theme().highlight_theme.style.syntax.style("keyword").unwrap().color,
+                cx.theme()
+                    .highlight_theme
+                    .style
+                    .syntax
+                    .style("keyword")
+                    .unwrap()
+                    .color,
                 Some(gpui_kit::rgb(0xb3a3d1).into())
             );
             // probe.txt → Text, ohne Highlighting.
@@ -278,9 +308,153 @@ mod tests {
     fn umbruch_umschalten(cx: &mut TestAppContext) {
         let (_dir, _path, rui, cx) = open("eine Zeile\n", cx);
         assert!(cx.update(|_, cx| rui.read(cx).wrap));
-        cx.simulate_keystrokes(if cfg!(target_os = "macos") { "ctrl-z" } else { "alt-z" });
+        cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+            "ctrl-z"
+        } else {
+            "alt-z"
+        });
         assert!(cx.update(|_, cx| !rui.read(cx).wrap));
-        assert_eq!(text(&rui, cx), "eine Zeile\n", "Ctrl+Z darf nicht rückgängig machen");
+        assert_eq!(
+            text(&rui, cx),
+            "eine Zeile\n",
+            "Ctrl+Z darf nicht rückgängig machen"
+        );
+    }
+
+    /// Wie `open`, aber ohne Vim (Tippen geht direkt in den Editor).
+    fn open_plain<'a>(
+        text: &str,
+        cx: &'a mut TestAppContext,
+    ) -> (
+        tempfile::TempDir,
+        PathBuf,
+        Entity<Rui>,
+        &'a mut VisualTestContext,
+    ) {
+        let (dir, path, rui, vcx) = open(text, cx);
+        vcx.update(|_, cx| rui.update(cx, |r, _| r.vim = None));
+        (dir, path, rui, vcx)
+    }
+
+    fn key(mac: &str) -> String {
+        if cfg!(target_os = "macos") {
+            mac.to_string()
+        } else {
+            mac.replace("cmd-", "ctrl-")
+        }
+    }
+
+    fn has_dialog(cx: &mut VisualTestContext) -> bool {
+        use gpui_kit::component::WindowExt as _;
+        cx.update(|window, cx| window.has_active_dialog(cx))
+    }
+
+    fn click(cx: &mut VisualTestContext, selector: &'static str) {
+        cx.run_until_parked();
+        let bounds = cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} nicht sichtbar"));
+        cx.simulate_click(bounds.center(), gpui_kit::Modifiers::default());
+        cx.run_until_parked();
+    }
+
+    #[gpui_kit::test]
+    fn neu_fragt_bei_ungespeichertem_und_verwirft_auf_wunsch(cx: &mut TestAppContext) {
+        let (_dir, path, rui, cx) = open_plain("alt\n", cx);
+        cx.simulate_input("neu ");
+        assert!(cx.update(|_, cx| rui.read(cx).dirty));
+        cx.simulate_keystrokes(&key("cmd-n"));
+        assert!(has_dialog(cx), "Rückfrage fehlt");
+        // Abbrechen: alles bleibt.
+        click(cx, "unsaved-cancel");
+        assert!(!has_dialog(cx));
+        assert_eq!(text(&rui, cx), "neu alt\n");
+        // Nicht speichern: leeres, unbenanntes Dokument, Datei unverändert.
+        cx.simulate_keystrokes(&key("cmd-n"));
+        click(cx, "unsaved-discard");
+        assert_eq!(text(&rui, cx), "");
+        cx.update(|_, cx| {
+            let r = rui.read(cx);
+            assert!(r.path.is_none() && !r.dirty);
+            assert_eq!(r.language.name, "Text");
+        });
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "alt\n");
+    }
+
+    #[gpui_kit::test]
+    fn speichern_in_der_rueckfrage_speichert_zuerst(cx: &mut TestAppContext) {
+        let (_dir, path, rui, cx) = open_plain("alt\n", cx);
+        cx.simulate_input("neu ");
+        cx.simulate_keystrokes(&key("cmd-n"));
+        click(cx, "unsaved-save");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "neu alt\n");
+        assert_eq!(text(&rui, cx), "");
+    }
+
+    #[gpui_kit::test]
+    fn unbenannt_speichern_fragt_nach_pfad_und_erkennt_sprache(cx: &mut TestAppContext) {
+        let (dir, _path, rui, cx) = open_plain("", cx);
+        cx.simulate_keystrokes(&key("cmd-n"));
+        cx.simulate_input("# Titel");
+        let target = dir.path().join("neu.md");
+        cx.simulate_keystrokes(&key("cmd-s"));
+        cx.run_until_parked();
+        assert!(cx.did_prompt_for_new_path());
+        let t = target.clone();
+        cx.simulate_new_path_selection(move |_| Some(t));
+        cx.run_until_parked();
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "# Titel");
+        cx.update(|_, cx| {
+            let r = rui.read(cx);
+            assert_eq!(r.path.as_deref(), Some(target.as_path()));
+            assert_eq!(r.language.name, "Markdown");
+            assert!(!r.dirty);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn oeffnen_laedt_ueber_den_systemdialog(cx: &mut TestAppContext) {
+        let (dir, _path, rui, cx) = open_plain("", cx);
+        let other = dir.path().join("skript.ps1");
+        std::fs::write(&other, "Get-Item .\n").unwrap();
+        cx.simulate_keystrokes(&key("cmd-shift-o"));
+        cx.run_until_parked();
+        let o = other.clone();
+        cx.simulate_path_prompt_response(move |_| Some(vec![o]));
+        cx.run_until_parked();
+        assert_eq!(text(&rui, cx), "Get-Item .\n");
+        cx.update(|_, cx| {
+            let r = rui.read(cx);
+            assert_eq!(r.language.name, "PowerShell");
+            assert!(!r.dirty);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn gehe_zu_zeile(cx: &mut TestAppContext) {
+        let (_dir, _path, rui, cx) = open_plain("eins\nzwei\ndrei\nvier\n", cx);
+        cx.simulate_keystrokes(&key("cmd-g"));
+        cx.run_until_parked();
+        assert!(has_dialog(cx));
+        cx.simulate_input("3:2");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert!(!has_dialog(cx));
+        let pos = cx.update(|_, cx| rui.read(cx).editor.read(cx).cursor_position());
+        assert_eq!((pos.line, pos.character), (2, 1));
+        // Der Text bleibt unberührt.
+        assert_eq!(text(&rui, cx), "eins\nzwei\ndrei\nvier\n");
+    }
+
+    #[gpui_kit::test]
+    fn fenster_schliessen_fragt_bei_ungespeichertem(cx: &mut TestAppContext) {
+        let (_dir, _path, rui, cx) = open_plain("x", cx);
+        let clean = cx.update(|window, cx| rui.update(cx, |r, cx| r.should_close(window, cx)));
+        assert!(clean, "ohne Änderungen darf das Fenster zu");
+        cx.simulate_input("y");
+        let dirty = cx.update(|window, cx| rui.update(cx, |r, cx| r.should_close(window, cx)));
+        assert!(!dirty);
+        assert!(has_dialog(cx));
     }
 
     /// Schweizer Mac-Tastatur: ⌥G = @, ⌥7 = |, ⌥5 = [ … Eine Bindung auf

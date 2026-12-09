@@ -129,7 +129,11 @@ mod tests {
         assert!(has(&caps, "if", "keyword"), "{caps:?}");
         assert!(has(&caps, "'x'", "string"), "{caps:?}");
         assert!(has(&caps, "# Kommentar", "comment"), "{caps:?}");
-        assert!(caps.iter().any(|(t, n)| t.contains("string") && n == "type"), "{caps:?}");
+        assert!(
+            caps.iter()
+                .any(|(t, n)| t.contains("string") && n == "type"),
+            "{caps:?}"
+        );
     }
 
     #[test]

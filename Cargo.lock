@@ -6140,7 +6140,7 @@ dependencies = [
 
 [[package]]
 name = "rui"
-version = "1.0.0-alpha.2"
+version = "1.0.0-alpha.3"
 dependencies = [
  "gpui-kit",
  "rui-core",
@@ -6152,7 +6152,7 @@ dependencies = [
 
 [[package]]
 name = "rui-core"
-version = "1.0.0-alpha.2"
+version = "1.0.0-alpha.3"
 dependencies = [
  "chardetng",
  "encoding_rs",

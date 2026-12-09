@@ -114,12 +114,20 @@ impl Rui {
                     Err(e) => e.into(),
                 }
             }
-            "q" | "q!" => cx.quit(),
-            "wq" | "x" => {
-                if self.write(cx).is_ok() {
+            "q" if self.dirty => {
+                self.message = "Ungespeicherte Änderungen (:q! verwirft sie)".into()
+            }
+            "q" | "q!" => {
+                self.quitting = true;
+                cx.quit()
+            }
+            "wq" | "x" => match self.write(cx) {
+                Ok(()) => {
+                    self.quitting = true;
                     cx.quit();
                 }
-            }
+                Err(e) => self.message = e.into(),
+            },
             other => self.message = format!("Unbekannter Befehl: {other}").into(),
         }
     }

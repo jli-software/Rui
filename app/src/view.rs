@@ -9,10 +9,10 @@ use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::input::{Editor, EditorState, InputEvent};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use rui_core::document::{self, Document, SavePrecondition};
+use rui_core::document::{self, Document};
 use rui_core::language::{self, Language};
 
-use crate::{START, Save, ToggleWrap, epoch_ms, scroll_bench, theme, vim};
+use crate::{START, ToggleWrap, epoch_ms, scroll_bench, theme, vim};
 
 /// Ab dieser Grösse startet eine Datei ohne Zeilenumbruch: Der Umbruch
 /// misst jede Zeile, bei 50 MB kostet das ~3 s beim Öffnen.
@@ -30,6 +30,12 @@ pub struct Rui {
     pub(crate) wrap: bool,
     pub(crate) message: SharedString,
     pub(crate) vim: Option<vim::Vim>,
+    /// Beenden ist bestätigt: Das Schliessen des Fensters nicht mehr aufhalten.
+    pub(crate) quitting: bool,
+    /// Offener „Gehe zu Zeile“-Dialog.
+    pub(crate) go_to_line: Option<Subscription>,
+    /// Zuletzt gesetzter Fenstertitel.
+    title: String,
     measured: bool,
     _subscriptions: Vec<Subscription>,
 }
@@ -83,6 +89,12 @@ impl Rui {
         // Hell/Dunkel des Systems live übernehmen.
         let appearance =
             cx.observe_window_appearance(window, |_, window, cx| theme::sync(Some(window), cx));
+        // Fenster schliessen: bei Ungespeichertem erst fragen.
+        let weak = cx.entity().downgrade();
+        window.on_window_should_close(cx, move |window, cx| {
+            weak.update(cx, |this, cx| this.should_close(window, cx))
+                .unwrap_or(true)
+        });
         let vim = std::env::var_os("RUI_VIM").map(|_| vim::Vim::default());
         // Der Interceptor gilt app-weit. Mit mehreren Fenstern (Etappe 2)
         // muss hier das Fenster verglichen werden.
@@ -102,16 +114,41 @@ impl Rui {
             wrap,
             message,
             vim,
+            quitting: false,
+            go_to_line: None,
+            title: String::new(),
             measured: false,
             _subscriptions: vec![changes, appearance, intercept],
         }
     }
 
-    fn save(&mut self, _: &Save, _window: &mut Window, cx: &mut Context<Self>) {
-        self.message = match self.write(cx) {
-            Ok(()) => "Gespeichert".into(),
-            Err(e) => e.into(),
-        };
+    /// Lädt `path` (oder ein leeres, unbenanntes Dokument) in den Editor.
+    pub(crate) fn load(
+        &mut self,
+        path: Option<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (doc, content, message) = read(path.as_deref());
+        if !message.is_empty() {
+            // Nicht lesbar: das bisherige Dokument bleibt offen.
+            self.message = message;
+            cx.notify();
+            return;
+        }
+        self.language = language::detect(path.as_deref(), content.lines().next().unwrap_or(""));
+        self.wrap = self.wrap_pref && content.len() <= WRAP_LIMIT_BYTES;
+        let (id, wrap) = (self.language.id, self.wrap);
+        self.editor.update(cx, |s, cx| {
+            s.set_highlighter(id, cx);
+            s.set_soft_wrap(wrap, window, cx);
+            s.set_value(content, window, cx);
+            s.focus(window, cx);
+        });
+        self.path = path;
+        self.doc = doc;
+        self.dirty = false;
+        self.message = SharedString::default();
         cx.notify();
     }
 
@@ -121,56 +158,25 @@ impl Rui {
         let wrap = self.wrap;
         self.editor
             .update(cx, |s, cx| s.set_soft_wrap(wrap, window, cx));
-        self.message = if wrap { "Zeilenumbruch an" } else { "Zeilenumbruch aus" }.into();
+        self.message = if wrap {
+            "Zeilenumbruch an"
+        } else {
+            "Zeilenumbruch aus"
+        }
+        .into();
         cx.notify();
     }
 
-    /// Speichert über `rui-core`: Encoding, BOM und Zeilenende der
-    /// Originaldatei bleiben erhalten, fremde Änderungen werden abgewiesen.
+    /// Speichern am eigenen Pfad (für Vims `:w`).
     pub(crate) fn write(&mut self, cx: &App) -> Result<(), String> {
-        let Some(path) = self.path.clone() else {
-            return Err("Kein Dateiname".into());
-        };
-        let content = self.editor.read(cx).text().to_string();
-        let (encoding, bom, line_ending, precondition) = match &self.doc {
-            Some(d) => (
-                d.encoding.clone(),
-                d.bom,
-                d.line_ending,
-                SavePrecondition::Unchanged {
-                    version: d.version.clone(),
-                },
-            ),
-            None => (
-                "UTF-8".to_string(),
-                false,
-                document::LineEnding::platform_default(),
-                SavePrecondition::Missing,
-            ),
-        };
-        let outcome = document::save_file(
-            path.to_string_lossy().into(),
-            content,
-            encoding.clone(),
-            bom,
-            line_ending,
-            precondition,
-        )?;
-        self.doc = Some(Document {
-            path: Some(path.to_string_lossy().into()),
-            content: String::new(),
-            encoding,
-            bom,
-            line_ending,
-            read_only: false,
-            mtime_ms: outcome.mtime_ms,
-            version: outcome.version,
-        });
-        self.dirty = false;
-        Ok(())
+        let path = self
+            .path
+            .clone()
+            .ok_or("Kein Dateiname – Speichern unter")?;
+        self.write_to(&path, cx)
     }
 
-    fn file_name(&self) -> String {
+    pub(crate) fn file_name(&self) -> String {
         self.path
             .as_ref()
             .and_then(|p| p.file_name())
@@ -219,7 +225,11 @@ impl Rui {
                     .max_w(px(260.))
                     .overflow_hidden()
                     .text_ellipsis()
-                    .text_color(if self.dirty { theme.primary } else { theme.foreground })
+                    .text_color(if self.dirty {
+                        theme.primary
+                    } else {
+                        theme.foreground
+                    })
                     .child(self.file_name()),
             )
             .child(
@@ -231,7 +241,11 @@ impl Rui {
             );
         let right = h_row()
             .flex_none()
-            .child(item(format!("Zeile {}, Spalte {}", pos.line + 1, pos.character + 1)))
+            .child(item(format!(
+                "Zeile {}, Spalte {}",
+                pos.line + 1,
+                pos.character + 1
+            )))
             .child(item(self.language.name.to_string()))
             .child(item(encoding))
             .child(item(ending))
@@ -279,6 +293,16 @@ impl Render for Rui {
                 }
             });
         }
+        let title = format!(
+            "{}{} – Rui",
+            if self.dirty { "● " } else { "" },
+            self.file_name()
+        );
+        if title != self.title {
+            window.set_window_title(&title);
+            window.set_window_edited(self.dirty);
+            self.title = title;
+        }
         let theme = cx.theme();
         div()
             .id("rui")
@@ -288,9 +312,13 @@ impl Render for Rui {
             .flex_col()
             .bg(theme.background)
             .text_color(theme.foreground)
-            .on_action(cx.listener(Self::save))
+            .on_action(cx.listener(Self::on_new))
+            .on_action(cx.listener(Self::on_open))
+            .on_action(cx.listener(Self::on_save))
+            .on_action(cx.listener(Self::on_save_as))
+            .on_action(cx.listener(Self::on_go_to_line))
+            .on_action(cx.listener(Self::on_quit))
             .on_action(cx.listener(Self::toggle_wrap))
-            .on_action(cx.listener(|_, _: &crate::Quit, _, cx| cx.quit()))
             .child(
                 div()
                     .flex_1()

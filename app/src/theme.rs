@@ -58,7 +58,10 @@ pub fn theme_config(family: &ThemeFamily, appearance: Appearance, p: &Palette) -
         ("link.active", p.link.clone()),
         ("popover.background", p.surface_raised.clone()),
         ("popover.foreground", p.text.clone()),
-        ("overlay", with_alpha("#000000", if dark { 0.45 } else { 0.25 })),
+        (
+            "overlay",
+            with_alpha("#000000", if dark { 0.45 } else { 0.25 }),
+        ),
         ("list.background", p.surface_raised.clone()),
         ("list.hover.background", hover.clone()),
         ("list.active.background", with_alpha(&p.accent, 0.18)),
@@ -215,8 +218,14 @@ pub fn activate(family: ThemeFamily, cx: &mut App) {
     let registry = ThemeRegistry::global(cx);
     let light = family.palette(Appearance::Light).0;
     let dark = family.palette(Appearance::Dark).0;
-    let light = registry.themes().get(family.variant_name(light).as_str()).cloned();
-    let dark = registry.themes().get(family.variant_name(dark).as_str()).cloned();
+    let light = registry
+        .themes()
+        .get(family.variant_name(light).as_str())
+        .cloned();
+    let dark = registry
+        .themes()
+        .get(family.variant_name(dark).as_str())
+        .cloned();
     {
         let theme = Theme::global_mut(cx);
         if let Some(light) = light {
@@ -251,14 +260,47 @@ mod tests {
     fn jede_syntaxrolle_von_gpui_kit_hat_eine_farbe() {
         // Die 41 Namen, die gpui-kits Highlighter kennt (registry.rs).
         const NAMES: [&str; 41] = [
-            "attribute", "boolean", "comment", "comment.doc", "constant", "constructor",
-            "embedded", "emphasis", "emphasis.strong", "enum", "function", "hint", "keyword",
-            "label", "link_text", "link_uri", "number", "operator", "predictive", "preproc",
-            "primary", "property", "punctuation", "punctuation.bracket",
-            "punctuation.delimiter", "punctuation.list_marker", "punctuation.special", "string",
-            "string.escape", "string.regex", "string.special", "string.special.symbol", "tag",
-            "tag.doctype", "text.code.span", "text.literal", "title", "type", "variable",
-            "variable.special", "variant",
+            "attribute",
+            "boolean",
+            "comment",
+            "comment.doc",
+            "constant",
+            "constructor",
+            "embedded",
+            "emphasis",
+            "emphasis.strong",
+            "enum",
+            "function",
+            "hint",
+            "keyword",
+            "label",
+            "link_text",
+            "link_uri",
+            "number",
+            "operator",
+            "predictive",
+            "preproc",
+            "primary",
+            "property",
+            "punctuation",
+            "punctuation.bracket",
+            "punctuation.delimiter",
+            "punctuation.list_marker",
+            "punctuation.special",
+            "string",
+            "string.escape",
+            "string.regex",
+            "string.special",
+            "string.special.symbol",
+            "tag",
+            "tag.doctype",
+            "text.code.span",
+            "text.literal",
+            "title",
+            "type",
+            "variable",
+            "variable.special",
+            "variant",
         ];
         for family in rui_core::theme::builtin() {
             for (appearance, p) in family.variants() {
