@@ -11,6 +11,7 @@ mod instance;
 mod languages;
 mod palette;
 mod prefs;
+mod reveal;
 #[cfg(feature = "screenshot")]
 mod screenshot;
 mod settings;
@@ -51,7 +52,9 @@ actions!(
         OpenSettings,
         InstallCli,
         UninstallCli,
-        DefaultApp
+        DefaultApp,
+        CopyPath,
+        RevealInFileManager
     ]
 );
 
@@ -742,6 +745,47 @@ mod tests {
             assert_eq!(r.active, 0);
             assert!(r.renaming.is_some());
         });
+    }
+
+    #[gpui_kit::test]
+    fn klick_auf_dateinamen_unten_kopiert_den_pfad(cx: &mut TestAppContext) {
+        let (_dir, path, rui, cx) = open("x", cx);
+        let file = cx.debug_bounds("status-file").expect("Dateiname fehlt");
+        cx.simulate_click(file.center(), gpui_kit::Modifiers::default());
+        cx.run_until_parked();
+        let copied = cx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
+        assert_eq!(copied.as_deref(), Some(path.to_string_lossy().as_ref()));
+        let message = cx.update(|_, cx| rui.read(cx).message.to_string());
+        assert!(message.contains(&*path.to_string_lossy()), "{message}");
+
+        // Unbenannter Tab: nichts kopieren, nur Hinweis.
+        cx.simulate_keystrokes(&key("cmd-n"));
+        cx.run_until_parked();
+        let file = cx.debug_bounds("status-file").unwrap();
+        cx.simulate_click(file.center(), gpui_kit::Modifiers::default());
+        cx.run_until_parked();
+        let copied = cx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
+        assert_eq!(copied.as_deref(), Some(path.to_string_lossy().as_ref()));
+    }
+
+    #[gpui_kit::test]
+    fn rechtsklick_auf_tab_zeigt_menue_mit_pfad_kopieren(cx: &mut TestAppContext) {
+        use gpui_kit::{Modifiers, MouseButton};
+        let (_dir, path, rui, cx) = open("x", cx);
+        cx.simulate_keystrokes(&key("cmd-n"));
+        cx.run_until_parked();
+        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("vorher".into()));
+        // Rechtsklick auf den ersten (gespeicherten) Tab, erster Eintrag.
+        let first = cx.debug_bounds("tab-0").unwrap().center();
+        cx.simulate_mouse_down(first, MouseButton::Right, Modifiers::default());
+        cx.simulate_mouse_up(first, MouseButton::Right, Modifiers::default());
+        cx.run_until_parked();
+        cx.simulate_keystrokes("down enter");
+        cx.run_until_parked();
+        let copied = cx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
+        assert_eq!(copied.as_deref(), Some(path.to_string_lossy().as_ref()));
+        // Der aktive Tab bleibt der neue: Das Menü wirkt auf den geklickten.
+        cx.update(|_, cx| assert_eq!(rui.read(cx).active, 1));
     }
 
     #[gpui_kit::test]

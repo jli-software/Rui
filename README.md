@@ -73,6 +73,10 @@ If Rui is already running, files open as tabs in its window – from the
 terminal, a double click or *Open with*. A file that is already open just
 comes to the front.
 
+Back the other way: click the file name in the status bar to copy its full
+path. Right-click it, or a tab, to show the file in Finder, Explorer or your
+file manager.
+
 Every installer sets up the `rui` command. For the portable `rui.exe` or an
 app you only dragged into Applications: `Cmd/Ctrl+K` → *Install terminal
 command `rui`*.

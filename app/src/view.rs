@@ -19,6 +19,8 @@ use crate::{
 };
 use gpui_kit::component::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::menu::ContextMenuExt as _;
+use gpui_kit::component::tooltip::Tooltip;
 use rui_core::settings::Settings;
 
 /// Ab dieser Grösse startet eine Datei ohne Zeilenumbruch: Der Umbruch
@@ -236,6 +238,7 @@ impl Rui {
     }
 
     fn render_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let rui = cx.entity().downgrade();
         let theme = cx.theme();
         let tabs = self.tabs.iter().enumerate().map(|(ix, tab)| {
             let active = ix == self.active;
@@ -346,6 +349,11 @@ impl Rui {
                         }
                     }
                 }))
+                .context_menu({
+                    let rui = rui.clone();
+                    let saved = tab.path.is_some();
+                    move |menu, _, _| crate::reveal::menu(menu, rui.clone(), id, saved, true)
+                })
         });
         div()
             .flex()
@@ -400,7 +408,7 @@ impl Rui {
 
     /// Statusleiste wie 0.6.x: links Vim-Modus und Meldungen, rechts Datei,
     /// Zeilen, Position, Sprache, Encoding, Zeilenende und drei Knöpfe.
-    fn render_status(&self, cx: &App) -> impl IntoElement {
+    fn render_status(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let tab = self.tab();
         let state = tab.editor.read(cx);
@@ -439,10 +447,29 @@ impl Rui {
                     .text_ellipsis()
                     .child(self.message.clone()),
             );
+        let id = tab.id;
+        let saved = tab.path.is_some();
+        let rui = cx.entity().downgrade();
         let file = h_row()
+            .id("status-file")
+            .debug_selector(|| "status-file".into())
             .flex_none()
             .gap_1()
             .max_w(px(260.))
+            .px_1()
+            .rounded_sm()
+            .when(saved, |row| {
+                row.cursor_pointer()
+                    .hover(|s| s.bg(theme.secondary_hover))
+                    .tooltip(|window, cx| {
+                        Tooltip::new(t(
+                            "Click: copy path · Right-click: more",
+                            "Klick: Pfad kopieren · Rechtsklick: mehr",
+                        ))
+                        .build(window, cx)
+                    })
+            })
+            .on_click(cx.listener(move |this, _, _, cx| this.copy_path(id, cx)))
             .text_color(if tab.dirty {
                 theme.primary
             } else {
@@ -455,7 +482,8 @@ impl Rui {
                     .overflow_hidden()
                     .text_ellipsis()
                     .child(tab.file_name()),
-            );
+            )
+            .context_menu(move |menu, _, _| crate::reveal::menu(menu, rui.clone(), id, saved, false));
         let button = |id: &'static str,
                       icon: IconName,
                       tip: &'static str,
@@ -651,6 +679,8 @@ impl Render for Rui {
             .on_action(cx.listener(Self::on_install_cli))
             .on_action(cx.listener(Self::on_uninstall_cli))
             .on_action(cx.listener(Self::on_default_app))
+            .on_action(cx.listener(Self::on_copy_path))
+            .on_action(cx.listener(Self::on_reveal))
             .when(
                 crate::decoration::draws_title_bar(self.frame, window),
                 |d| d.child(self.render_title_bar(cx)),

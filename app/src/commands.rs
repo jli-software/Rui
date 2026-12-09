@@ -240,6 +240,29 @@ pub static COMMANDS: &[Command] = &[
     },
     Command {
         label: Text {
+            en: "Copy path of this file",
+            de: "Pfad dieser Datei kopieren",
+        },
+        keywords: &["path", "pfad", "clipboard", "zwischenablage", "kopieren", "copy"],
+        mac: &[],
+        other: &[],
+        run: rui!(CopyPath),
+    },
+    Command {
+        label: Text {
+            en: "Show file in Finder / Explorer",
+            de: "Datei im Finder / Explorer zeigen",
+        },
+        keywords: &[
+            "reveal", "finder", "explorer", "dateimanager", "file manager", "ordner", "folder",
+            "zeigen", "show",
+        ],
+        mac: &[],
+        other: &[],
+        run: rui!(RevealInFileManager),
+    },
+    Command {
+        label: Text {
             en: "Install terminal command `rui`",
             de: "Terminal-Befehl `rui` einrichten",
         },

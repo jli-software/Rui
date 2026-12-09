@@ -6,6 +6,18 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.0-alpha.11] — 2026-12-09 (`main`, not released)
+
+The GPUI version is now on `main`; Rui 0.6.x (Tauri) is replaced.
+
+### Added
+- Click the file name in the status bar: its full path goes to the
+  clipboard, and the status bar says so.
+- Right-click a tab or the file name in the status bar: *Copy path* and
+  *Show in Finder / Explorer / file manager*; on a tab also *Rename* and
+  *Close*. The menu acts on the tab you clicked, not the active one.
+- `Cmd/Ctrl+K`: *Copy path of this file* and *Show file in Finder / Explorer*.
+
 ## [1.0.0-alpha.10] — 2026-12-09 (branch `gpui`, not released)
 
 ### Changed
