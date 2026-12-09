@@ -1,0 +1,89 @@
+# Rui 1.0 (GPUI): testet und baut den Neubau auf allen drei Plattformen.
+#
+# Läuft bei jedem Push auf den Branch `gpui` und lädt pro Plattform die
+# fertige Binary als Artefakt hoch (Actions → Lauf → Artifacts). So lässt
+# sich jeder Stand auf Windows und Linux ausprobieren, ohne dort zu bauen.
+# Veröffentlicht wird nichts – Releases für 1.0 kommen in Etappe 5.
+#
+# Der Tauri-Teil (0.6.x) hat seine eigenen Workflows (ci.yml, release.yml).
+name: GPUI
+
+on:
+  push:
+    branches: [gpui]
+    paths:
+      - 'app/**'
+      - 'core/**'
+      - 'testdaten/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - '.github/workflows/gpui.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gpui-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # 22.04 statt latest: eine auf 24.04 gebaute Binary verlangt
+          # dessen glibc und startet auf älteren Distributionen nicht.
+          - os: ubuntu-22.04
+            name: linux-x86_64
+            binary: rui
+          - os: windows-latest
+            name: windows-x86_64
+            binary: rui.exe
+          - os: macos-14
+            name: macos-arm64
+            binary: rui
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+
+      # rustup liest rust-toolchain.toml und holt die gepinnte Version.
+      - name: Rust-Toolchain
+        run: rustup show
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.name }}
+
+      - name: Systempakete (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential clang \
+            libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libx11-xcb-dev libxcb1-dev \
+            libvulkan-dev libfontconfig-dev libfreetype-dev \
+            libasound2-dev libssl-dev libzstd-dev
+
+      - name: Tests
+        run: cargo test --workspace --locked
+
+      - name: Clippy
+        if: runner.os == 'Linux'
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Release-Build
+        run: cargo build --release -p rui --locked
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rui-${{ matrix.name }}
+          path: target/release/${{ matrix.binary }}
+          if-no-files-found: error
+          retention-days: 30

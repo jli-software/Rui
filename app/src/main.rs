@@ -1,5 +1,8 @@
 //! Rui 1.0 – GPUI-Neubau: Start, Aktionen, Messpunkte.
 
+// Windows: Release-Builds ohne Konsolenfenster daneben.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod commands;
 mod files;
 mod languages;
