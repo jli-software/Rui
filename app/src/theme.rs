@@ -249,6 +249,12 @@ pub fn sync(window: Option<&mut Window>, cx: &mut App) {
         WindowAppearance::Dark | WindowAppearance::VibrantDark => ThemeMode::Dark,
         _ => ThemeMode::Light,
     };
+    // Für Bildschirmfotos und Tests: `RUI_APPEARANCE=dark|light` erzwingt.
+    let mode = match std::env::var("RUI_APPEARANCE").as_deref() {
+        Ok("dark") => ThemeMode::Dark,
+        Ok("light") => ThemeMode::Light,
+        _ => mode,
+    };
     Theme::change(mode, window, cx);
 }
 

@@ -25,6 +25,10 @@ Stage 1, second half: file basics. Stage 1 is complete.
   close button as edited.
 - Saving over a file that changed on disk is refused with a clear message.
 - `docs/themes.md`: theme roles and how to add a theme.
+- Screenshots without a screen: build with `--features screenshot`, then
+  `RUI_SCREENSHOT=out.png rui <file>` renders the window straight into a
+  texture (works with a locked Mac). `RUI_APPEARANCE=dark|light` forces the
+  appearance, `RUI_SHOT_ACTION=unsaved|goto` opens a dialog first.
 
 ## [1.0.0-alpha.2] — 2026-12-09 (branch `gpui`, not released)
 

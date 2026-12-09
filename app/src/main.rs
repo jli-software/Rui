@@ -2,6 +2,8 @@
 
 mod files;
 mod languages;
+#[cfg(feature = "screenshot")]
+mod screenshot;
 mod theme;
 mod view;
 mod vim;
@@ -168,10 +170,17 @@ fn main() {
                 ))),
                 ..Default::default()
             };
-            gpui_kit::open_window(options, cx, move |window, cx| {
+            let opened = gpui_kit::open_window(options, cx, move |window, cx| {
                 cx.new(|cx| Rui::new(path, window, cx))
-            })
-            .detach_and_log_err(cx);
+            });
+            #[cfg(feature = "screenshot")]
+            if let Some(target) = std::env::var_os("RUI_SCREENSHOT") {
+                screenshot::after_open(opened, PathBuf::from(target), cx);
+            } else {
+                opened.detach_and_log_err(cx);
+            }
+            #[cfg(not(feature = "screenshot"))]
+            opened.detach_and_log_err(cx);
             cx.activate(true);
         });
 }
