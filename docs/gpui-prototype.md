@@ -84,11 +84,9 @@ stays possible.
   ⌥7 = `|` and so on. The current keymap (ours plus gpui-kit's) has none; the
   test `keine_bindung_auf_option_zeichen` guards this. The planned `Alt+Z`
   (wrap) needs another key on the Mac.
-- **Not verified by hand yet:** real typing with the Swiss layout (dead keys,
-  Option characters, umlauts) and IME. Synthetic key events from the agent
-  session were refused by macOS (no accessibility permission). The editor
-  routes text through the platform input handler, so the layout should be
-  respected, but this needs a manual check (see below).
+- **Swiss layout verified by hand (2026-12-09, Jonas):** Option characters,
+  dead keys, umlauts, undo, clipboard and saving with BOM work. IME (e.g.
+  Japanese input) is still untested.
 - **Block cursor:** the editor has no block caret; Vim normal mode would need
   a decoration for it.
 - **Binary size:** 18 MB, three times the Tauri binary, though without a
