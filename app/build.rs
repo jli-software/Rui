@@ -9,7 +9,7 @@ fn main() {
         res.set_icon("../packaging/icons/rui.ico")
             .set("ProductName", "Rui")
             .set("FileDescription", "Rui")
-            .set("CompanyName", "Jonas Gaiching")
+            .set("CompanyName", "JLI Software")
             .set("LegalCopyright", "MIT License");
         if let Err(e) = res.compile() {
             panic!("Windows-Ressourcen: {e}");

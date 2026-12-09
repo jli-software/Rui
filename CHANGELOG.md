@@ -6,6 +6,12 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.0-alpha.10] — 2026-12-09 (branch `gpui`, not released)
+
+### Changed
+- Windows: setup, MSI and `rui.exe` name "JLI Software" as publisher
+  (Apps & Features, file properties).
+
 ## [1.0.0-alpha.9] — 2026-12-09 (branch `gpui`, not released)
 
 Stage 5, third part: the Tauri version leaves the branch.

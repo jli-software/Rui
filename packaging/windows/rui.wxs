@@ -12,7 +12,7 @@
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <Package Name="Rui"
-           Manufacturer="Jonas Gaiching"
+           Manufacturer="JLI Software"
            Version="$(var.Version)"
            UpgradeCode="12C27F6E-4470-4B3F-B44A-1BC385BF610B"
            Scope="perMachine"
