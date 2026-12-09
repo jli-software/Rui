@@ -9,11 +9,28 @@
 //!
 //! Ein neues Theme: Datei in `core/themes/` anlegen und in [`BUILTIN`]
 //! eintragen. Der Test `eingebaute_themes_sind_gueltig` prüft sie alle.
+//! Eigene Themes im selben Format liest Rui aus dem Ordner `themes/` im
+//! Konfigurationsordner ([`load_dir`]).
+
+use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-/// Eingebaute Themes, per `include_str!` in der Binary.
-pub const BUILTIN: &[&str] = &[include_str!("../themes/sage.toml")];
+/// Eingebaute Themes, per `include_str!` in der Binary. Sage zuerst, es
+/// ist der Standard; die übrigen alphabetisch.
+pub const BUILTIN: &[&str] = &[
+    include_str!("../themes/sage.toml"),
+    include_str!("../themes/catppuccin.toml"),
+    include_str!("../themes/dracula.toml"),
+    include_str!("../themes/everforest.toml"),
+    include_str!("../themes/gruvbox.toml"),
+    include_str!("../themes/kanagawa.toml"),
+    include_str!("../themes/nord.toml"),
+    include_str!("../themes/one.toml"),
+    include_str!("../themes/rose-pine.toml"),
+    include_str!("../themes/solarized.toml"),
+    include_str!("../themes/tokyo-night.toml"),
+];
 
 /// Alle Rollen einer Palette, als Hex-Farbe (`#rgb`, `#rrggbb`, `#rrggbbaa`).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -190,6 +207,52 @@ pub fn builtin() -> Vec<ThemeFamily> {
         .collect()
 }
 
+/// Eigene Themes: jede `*.toml` in `dir`, nach Dateiname sortiert. Fehlt
+/// der Ordner, gibt es keine. Eine kaputte Datei kommt als Fehler zurück
+/// (Datei und Grund), die übrigen gelten trotzdem.
+pub fn load_dir(dir: &Path) -> (Vec<ThemeFamily>, Vec<String>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return (Vec::new(), Vec::new());
+    };
+    let mut files: Vec<PathBuf> = entries
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| {
+            p.extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("toml"))
+        })
+        .collect();
+    files.sort();
+    let mut themes = Vec::new();
+    let mut errors = Vec::new();
+    for file in files {
+        let name = file
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        match std::fs::read_to_string(&file)
+            .map_err(|e| e.to_string())
+            .and_then(|text| ThemeFamily::parse(&text))
+        {
+            Ok(theme) => themes.push(theme),
+            Err(e) => errors.push(format!("{name}: {e}")),
+        }
+    }
+    (themes, errors)
+}
+
+/// Eingebaute und eigene Themes zusammen. Ein eigenes Theme mit dem Namen
+/// eines eingebauten ersetzt dieses (so lässt sich Sage anpassen).
+pub fn merge(builtin: Vec<ThemeFamily>, own: Vec<ThemeFamily>) -> Vec<ThemeFamily> {
+    let mut all = builtin;
+    for theme in own {
+        match all.iter_mut().find(|t| t.name == theme.name) {
+            Some(slot) => *slot = theme,
+            None => all.push(theme),
+        }
+    }
+    all
+}
+
 // ---- Farbrechnen ------------------------------------------------------------
 
 /// Eine Farbe als RGBA, Kanäle 0–255.
@@ -278,7 +341,7 @@ pub fn with_alpha(color: &str, alpha: f32) -> String {
 }
 
 /// Relative Leuchtdichte nach WCAG.
-fn luminance(c: Rgba) -> f32 {
+pub fn luminance(c: Rgba) -> f32 {
     let ch = |v: u8| {
         let s = v as f32 / 255.;
         if s <= 0.039_28 {
@@ -297,6 +360,32 @@ pub fn contrast(a: &str, b: &str) -> f32 {
     };
     let (x, y) = (luminance(x), luminance(y));
     (x.max(y) + 0.05) / (x.min(y) + 0.05)
+}
+
+/// Schiebt `color` schrittweise Richtung `toward`, bis sie auf `on` das
+/// Verhältnis `ratio` erreicht. So bleibt eine Themenfarbe erkennbar und
+/// wird trotzdem lesbar (aus 0.6.x, `ensureContrast`).
+pub fn ensure_contrast(color: &str, on: &str, ratio: f32, toward: &str) -> String {
+    if parse_hex(color).is_none() || parse_hex(on).is_none() {
+        return color.to_string();
+    }
+    let mut result = color.to_string();
+    for step in 0..=10 {
+        if contrast(&result, on) >= ratio {
+            break;
+        }
+        result = mix(color, toward, step as f32 / 10.);
+    }
+    result
+}
+
+/// Die von zwei Textfarben, die auf `bg` besser lesbar ist.
+pub fn contrast_text<'a>(bg: &str, dark: &'a str, light: &'a str) -> &'a str {
+    if contrast(bg, dark) >= contrast(bg, light) {
+        dark
+    } else {
+        light
+    }
 }
 
 #[cfg(test)]
@@ -357,6 +446,59 @@ mod tests {
         assert!(err.contains("bg"), "{err}");
         let extra = format!("{}\nunbekannt = \"#000\"\n", BUILTIN[0]);
         assert!(ThemeFamily::parse(&extra).is_err());
+    }
+
+    #[test]
+    fn alle_eingebauten_haben_eindeutige_namen_und_lizenz() {
+        let themes = builtin();
+        assert!(themes.len() >= 10);
+        let mut names: Vec<_> = themes.iter().map(|t| t.name.as_str()).collect();
+        names.sort();
+        names.dedup();
+        assert_eq!(names.len(), themes.len(), "doppelter Name");
+        for t in &themes {
+            assert_eq!(t.license.as_deref(), Some("MIT"), "{}", t.name);
+            assert!(t.author.is_some(), "{}", t.name);
+        }
+    }
+
+    #[test]
+    fn eigene_themes_aus_dem_ordner() {
+        let dir = tempfile::tempdir().unwrap();
+        let mine = BUILTIN[0].replace("name = \"Sage\"", "name = \"Mein Sage\"");
+        std::fs::write(dir.path().join("b-mein.toml"), &mine).unwrap();
+        std::fs::write(dir.path().join("a-kaputt.toml"), "name = 1").unwrap();
+        std::fs::write(dir.path().join("liesmich.txt"), "kein Theme").unwrap();
+        let (themes, errors) = load_dir(dir.path());
+        assert_eq!(themes.len(), 1);
+        assert_eq!(themes[0].name, "Mein Sage");
+        assert_eq!(errors.len(), 1);
+        assert!(errors[0].starts_with("a-kaputt.toml"), "{errors:?}");
+        // Fehlender Ordner: einfach keine.
+        assert_eq!(load_dir(&dir.path().join("fehlt")).0.len(), 0);
+    }
+
+    #[test]
+    fn eigenes_theme_ersetzt_gleichnamiges() {
+        let mut own = builtin().remove(0);
+        own.author = Some("Ich".into());
+        let all = merge(builtin(), vec![own]);
+        assert_eq!(all.len(), builtin().len());
+        assert_eq!(all[0].author.as_deref(), Some("Ich"));
+    }
+
+    #[test]
+    fn kontrast_nachziehen() {
+        // Tokyo Nights Kommentarfarbe auf der eigenen Leiste: zu leise.
+        assert!(contrast("#565f89", "#24283b") < 3.0);
+        let fixed = ensure_contrast("#565f89", "#24283b", 4.5, "#a9b1d6");
+        assert!(contrast(&fixed, "#24283b") >= 4.5, "{fixed}");
+        // Was schon reicht, bleibt unverändert.
+        assert_eq!(
+            ensure_contrast("#ffffff", "#000000", 4.5, "#888888"),
+            "#ffffff"
+        );
+        assert_eq!(contrast_text("#000000", "#111111", "#ffffff"), "#ffffff");
     }
 
     #[test]

@@ -6,6 +6,37 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.0-alpha.5] — 2026-12-09 (branch `gpui`, not released)
+
+Stage 3, first half: themes and settings file.
+
+### Added
+- Ten more built-in themes, all MIT: Catppuccin, Dracula, Everforest,
+  Gruvbox, Kanagawa, Nord, One, Rosé Pine, Solarized, Tokyo Night (most
+  with a light and a dark variant). Sage stays the default.
+- Choose a theme via `Cmd/Ctrl+K` → "Theme wählen …": the highlighted theme
+  is shown at once, `Enter` keeps it, `Escape` returns to the previous one.
+- Own themes: `.toml` files in `themes/` inside the config folder, same
+  format as the built-in ones, picked up while Rui runs. A theme with the
+  name of a built-in one replaces it.
+- Omarchy: on Omarchy (Linux) the theme "Omarchy" takes over the active
+  Omarchy theme and follows every switch live (mapping and readability
+  checks from 0.6.x).
+- `settings.toml` holds theme, light/dark/system, font, font size, line
+  numbers, word wrap, tab size, spaces or tabs, notes folder and note
+  extension (`md`/`txt`), language and window decoration. Only values that
+  differ from the defaults are written; unknown keys are kept. A broken
+  file falls back to the defaults and shows a message, without being
+  overwritten. Changes apply to all open tabs at once.
+- CI: every push to `gpui` tests and builds Rui for Linux, Windows and
+  macOS and attaches the binaries as workflow artifacts.
+
+### Changed
+- Word wrap (`Ctrl+Z` on macOS, `Alt+Z` elsewhere) is remembered in the
+  settings and applies to all tabs; large files keep wrap off unless they
+  are the active tab.
+- Windows release builds run without a console window.
+
 ## [1.0.0-alpha.4] — 2026-12-09 (branch `gpui`, not released)
 
 Stage 2: tabs, always saved, search.

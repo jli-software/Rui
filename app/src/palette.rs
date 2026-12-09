@@ -8,6 +8,7 @@
 
 use std::path::PathBuf;
 
+use gpui_kit::component::IndexPath;
 use gpui_kit::component::command::{Command, CommandItem, CommandState};
 use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, WindowExt as _};
@@ -16,7 +17,7 @@ use rui_core::quick_open::{self, FileEntry};
 
 use crate::commands::{COMMANDS, Run};
 use crate::view::Rui;
-use crate::{QuickOpen, ShowSearch};
+use crate::{QuickOpen, SelectTheme, ShowSearch};
 
 /// So viele Treffer zeigt Quick Open höchstens.
 const QUICK_OPEN_LIMIT: usize = 200;
@@ -138,6 +139,184 @@ impl Rui {
                     .child(view.clone()),
             )
         });
+    }
+}
+
+impl Rui {
+    /// Theme-Auswahl: Jede markierte Zeile ist sofort zu sehen (Vorschau),
+    /// Enter übernimmt, Escape oder ein Klick daneben stellt zurück.
+    pub(crate) fn on_select_theme(
+        &mut self,
+        _: &SelectTheme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if window.has_active_dialog(cx) {
+            return;
+        }
+        let view = cx.new(|cx| ThemePicker::new(window, cx));
+        let focus = std::cell::Cell::new(true);
+        let on_close = view.downgrade();
+        window.open_dialog(cx, move |dialog, window, cx| {
+            if focus.replace(false) {
+                let state = view.read(cx).state.clone();
+                state.update(cx, |s, cx| s.focus(window, cx));
+            }
+            let on_close = on_close.clone();
+            dialog
+                .w(px(460.))
+                .p_2()
+                .on_close(move |_, _, cx| {
+                    let _ = on_close.update(cx, |p, cx| p.revert(cx));
+                })
+                .child(
+                    div()
+                        .debug_selector(|| "theme-picker".into())
+                        .child(view.clone()),
+                )
+        });
+    }
+}
+
+/// Eine Zeile der Theme-Auswahl.
+struct ThemeEntry {
+    name: SharedString,
+    detail: SharedString,
+}
+
+/// Theme-Auswahl mit Vorschau.
+pub struct ThemePicker {
+    pub(crate) state: Entity<CommandState>,
+    entries: Vec<ThemeEntry>,
+    hits: Vec<usize>,
+    /// Das eingestellte Theme, zu dem Escape zurückkehrt.
+    saved: String,
+    confirmed: bool,
+    /// Zeile des eingestellten Themes. Markiert wird sie erst nach dem
+    /// ersten Zeichnen, vorher kennt die Liste ihre Zeilen noch nicht.
+    preselect: Option<usize>,
+}
+
+impl ThemePicker {
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let themes = cx.global::<crate::theme::Themes>();
+        let entries: Vec<ThemeEntry> = themes
+            .families
+            .iter()
+            .map(|f| {
+                let detail = if f.name == rui_core::settings::OMARCHY_THEME {
+                    crate::i18n::t("follows Omarchy", "folgt Omarchy")
+                } else {
+                    match (f.light.is_some(), f.dark.is_some()) {
+                        (true, true) => crate::i18n::t("light + dark", "hell + dunkel"),
+                        (true, false) => crate::i18n::t("light only", "nur hell"),
+                        _ => crate::i18n::t("dark only", "nur dunkel"),
+                    }
+                };
+                ThemeEntry {
+                    name: f.name.clone().into(),
+                    detail: detail.into(),
+                }
+            })
+            .collect();
+        let saved = crate::settings::get(cx).theme.clone();
+        let current = entries.iter().position(|e| e.name.as_ref() == saved);
+        let state = cx.new(|cx| CommandState::new(window, cx));
+        Self {
+            state,
+            hits: (0..entries.len()).collect(),
+            entries,
+            saved,
+            confirmed: false,
+            preselect: current,
+        }
+    }
+
+    /// Ohne Übernahme geschlossen: zurück zum eingestellten Theme.
+    fn revert(&mut self, cx: &mut App) {
+        if !self.confirmed {
+            self.confirmed = true;
+            crate::theme::show(&self.saved.clone(), cx);
+        }
+    }
+}
+
+impl Render for ThemePicker {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(row) = self.preselect.take() {
+            let state = self.state.clone();
+            window.defer(cx, move |window, cx| {
+                state.update(cx, |s, cx| {
+                    s.set_selected_index(Some(IndexPath::new(row)), window, cx)
+                })
+            });
+        }
+        let items = self.hits.iter().map(|&i| {
+            let e = &self.entries[i];
+            let (name, detail) = (e.name.clone(), e.detail.clone());
+            CommandItem::new()
+                .label(name.clone())
+                .child(move |_, cx| row(name.clone(), detail.clone().into_any_element(), cx))
+        });
+        let query_owner = cx.weak_entity();
+        let select_owner = cx.weak_entity();
+        let confirm_owner = cx.weak_entity();
+        let cancel_owner = cx.weak_entity();
+        Command::new(&self.state)
+            .items(items)
+            .filterable(false)
+            .placeholder(crate::i18n::t("Choose a theme …", "Theme wählen …"))
+            .bordered(false)
+            .large()
+            .max_h(px(420.))
+            .on_query(move |query, _, cx| {
+                let _ = query_owner.update(cx, |this, cx| {
+                    let query = query.to_lowercase();
+                    this.hits = (0..this.entries.len())
+                        .filter(|&i| this.entries[i].name.to_lowercase().contains(&query))
+                        .collect();
+                    cx.notify();
+                });
+            })
+            .on_select(move |index, _, cx| {
+                let name = select_owner
+                    .read_with(cx, |this, _| {
+                        this.hits
+                            .get(index.row)
+                            .map(|&i| this.entries[i].name.to_string())
+                    })
+                    .ok()
+                    .flatten();
+                if let Some(name) = name {
+                    crate::theme::show(&name, cx);
+                }
+            })
+            .on_cancel(move |_, cx| {
+                let _ = cancel_owner.update(cx, |this, cx| this.revert(cx));
+            })
+            .on_confirm(move |index, window, cx| {
+                let name = confirm_owner
+                    .update(cx, |this, _| {
+                        let name = this
+                            .hits
+                            .get(index.row)
+                            .map(|&i| this.entries[i].name.to_string());
+                        if name.is_some() {
+                            this.confirmed = true;
+                        }
+                        name
+                    })
+                    .ok()
+                    .flatten();
+                let Some(name) = name else {
+                    return;
+                };
+                window.close_dialog(cx);
+                if let Err(e) = crate::settings::update(cx, |s| s.theme = name.clone()) {
+                    eprintln!("Einstellungen nicht gespeichert: {e}");
+                }
+                crate::theme::show(&name, cx);
+            })
     }
 }
 

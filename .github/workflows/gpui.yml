@@ -45,7 +45,7 @@ jobs:
           - os: windows-latest
             name: windows-x86_64
             binary: rui.exe
-          - os: macos-14
+          - os: macos-latest
             name: macos-arm64
             binary: rui
     runs-on: ${{ matrix.os }}

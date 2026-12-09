@@ -15,7 +15,9 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use gpui_kit::component::input::{EditorState, InputEvent, InputState, Position, RopeExt as _};
+use gpui_kit::component::input::{
+    EditorState, InputEvent, InputState, Position, RopeExt as _, TabSize,
+};
 use gpui_kit::*;
 use rui_core::document::{self, Document, SavePrecondition};
 use rui_core::language;
@@ -28,8 +30,6 @@ use crate::{ActivateTab, CloseTab, NextTab, PrevTab, RenameTab};
 pub const AUTOSAVE_DELAY: Duration = Duration::from_millis(600);
 /// Die Sitzung ist ein Sicherheitsnetz, keine Datenbank: gedrosselt.
 pub const SESSION_DELAY: Duration = Duration::from_millis(1500);
-/// Endung neuer Notizen (wie 0.6.x).
-const NOTE_EXTENSION: &str = "md";
 
 fn now_ms() -> i64 {
     crate::epoch_ms() as i64
@@ -74,12 +74,15 @@ impl Rui {
             init.path.as_deref(),
             init.content.lines().next().unwrap_or(""),
         );
-        let wrap = self.wrap_pref && init.content.len() <= WRAP_LIMIT_BYTES;
+        let prefs = crate::settings::get(cx);
+        let wrap = prefs.word_wrap && init.content.len() <= WRAP_LIMIT_BYTES;
+        let (line_numbers, tab_size) = (prefs.line_numbers, tab_size(prefs));
         let cursor = (init.cursor > 0).then(|| offset_to_position(&init.content, init.cursor));
         let editor = cx.new(|cx| {
             EditorState::new(window, cx)
                 .language(language.id)
-                .line_number(true)
+                .line_number(line_numbers)
+                .tab_size(tab_size)
                 .folding(false)
                 .searchable(true)
                 .soft_wrap(wrap)
@@ -327,9 +330,10 @@ impl Rui {
                     return Ok(());
                 }
                 let line_ending = document::LineEnding::platform_default();
+                let extension = crate::settings::get(cx).note_extension.as_str();
                 let placed = document::save_note(
                     &self.paths.notes_dir,
-                    NOTE_EXTENSION,
+                    extension,
                     content,
                     "UTF-8",
                     false,
@@ -720,6 +724,14 @@ pub(crate) fn write_tab(tab: &mut Tab, path: &Path, cx: &App) -> Result<(), Stri
     });
     tab.dirty = false;
     Ok(())
+}
+
+/// Tabbreite und Tabulator/Leerzeichen aus den Einstellungen.
+pub(crate) fn tab_size(prefs: &rui_core::settings::Settings) -> TabSize {
+    TabSize {
+        tab_size: prefs.tab_size as usize,
+        hard_tabs: !prefs.insert_spaces,
+    }
 }
 
 #[cfg(test)]

@@ -72,14 +72,6 @@ impl Session {
     }
 }
 
-/// Einstellungen, soweit es sie vor Etappe 3 schon gibt: nur der
-/// Notizen-Ordner, von Hand in `settings.toml` eintragbar.
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default)]
-struct Settings {
-    notes_folder: Option<PathBuf>,
-}
-
 /// Wo Rui seine Dateien ablegt.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Paths {
@@ -100,6 +92,22 @@ impl Paths {
 
     pub fn session_file(&self) -> PathBuf {
         self.config_dir.join("session.json")
+    }
+
+    pub fn settings_file(&self) -> PathBuf {
+        self.config_dir.join("settings.toml")
+    }
+
+    /// Eigene Themes (`*.toml` im Rui-Format).
+    pub fn themes_dir(&self) -> PathBuf {
+        self.config_dir.join("themes")
+    }
+
+    /// Der Notizen-Ordner, wenn keiner eingestellt ist: der aus Rui 0.6.x,
+    /// sonst `Dokumente/Rui`.
+    pub fn default_notes_dir() -> PathBuf {
+        let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
+        legacy_notes_folder().unwrap_or_else(|| dirs::document_dir().unwrap_or(home).join("Rui"))
     }
 
     /// Die Orte für den angemeldeten Benutzer.
@@ -125,8 +133,7 @@ impl Paths {
         let notes_dir = std::env::var_os("RUI_NOTES_DIR")
             .map(PathBuf::from)
             .or_else(|| settings_notes_folder(&config_dir))
-            .or_else(legacy_notes_folder)
-            .unwrap_or_else(|| dirs::document_dir().unwrap_or(home).join("Rui"));
+            .unwrap_or_else(Self::default_notes_dir);
         Paths {
             config_dir,
             notes_dir,
@@ -151,8 +158,9 @@ impl Paths {
 }
 
 fn settings_notes_folder(config_dir: &Path) -> Option<PathBuf> {
-    let text = fs::read_to_string(config_dir.join("settings.toml")).ok()?;
-    toml::from_str::<Settings>(&text).ok()?.notes_folder
+    crate::settings::Settings::load(&config_dir.join("settings.toml"))
+        .0
+        .notes_folder
 }
 
 /// Der Notizen-Ordner aus Rui 0.6.x (Tauri, `ch.gaiching.rui/settings.json`).

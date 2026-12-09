@@ -6175,13 +6175,15 @@ dependencies = [
 
 [[package]]
 name = "rui"
-version = "1.0.0-alpha.4"
+version = "1.0.0-alpha.5"
 dependencies = [
  "anyhow",
+ "dirs 6.0.0",
  "gpui-kit",
  "image",
  "rui-core",
  "serde_json",
+ "sys-locale",
  "tempfile",
  "tree-sitter",
  "tree-sitter-powershell",
@@ -6189,7 +6191,7 @@ dependencies = [
 
 [[package]]
 name = "rui-core"
-version = "1.0.0-alpha.4"
+version = "1.0.0-alpha.5"
 dependencies = [
  "chardetng",
  "chrono",

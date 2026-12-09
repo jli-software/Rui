@@ -5,10 +5,12 @@
 
 mod commands;
 mod files;
+mod i18n;
 mod languages;
 mod palette;
 #[cfg(feature = "screenshot")]
 mod screenshot;
+mod settings;
 mod tabs;
 mod theme;
 mod view;
@@ -27,8 +29,21 @@ pub(crate) use view::Rui;
 actions!(
     rui,
     [
-        NewFile, OpenFile, QuickOpen, ShowSearch, Save, SaveAs, CloseTab, RenameTab, NextTab,
-        PrevTab, GoToLine, Quit, ToggleVim, ToggleWrap
+        NewFile,
+        OpenFile,
+        QuickOpen,
+        ShowSearch,
+        Save,
+        SaveAs,
+        CloseTab,
+        RenameTab,
+        NextTab,
+        PrevTab,
+        GoToLine,
+        Quit,
+        ToggleVim,
+        ToggleWrap,
+        SelectTheme
     ]
 );
 
@@ -135,7 +150,8 @@ fn main() {
         .run(move |cx| {
             gpui_kit::init(cx);
             languages::init();
-            theme::init(theme::DEFAULT_THEME, cx);
+            settings::init(paths.settings_file(), cx);
+            theme::init(paths.themes_dir(), cx);
             bind_keys(cx);
             cx.on_window_closed(|cx, _| cx.quit()).detach();
             let options = WindowOptions {
@@ -181,17 +197,25 @@ fn user_paths() -> Paths {
 mod tests {
     // Kein `use super::*`: der Glob aus `gpui_kit::*` brächte GPUIs
     // `test`-Makro mit und überdeckte Rusts `#[test]`.
-    use super::{Rui, bind_keys, languages, tabs, theme, vim};
+    use super::{Rui, bind_keys, languages, settings, tabs, theme, vim};
     use gpui_kit::{AppContext as _, Entity, TestAppContext, VisualTestContext};
     use rui_core::session::{Paths, Session};
     use std::path::{Path, PathBuf};
     use std::time::Duration;
 
     fn setup(cx: &mut TestAppContext) {
+        setup_in(&tempfile::tempdir().unwrap().keep(), cx);
+    }
+
+    /// Wie `setup`, mit Einstellungen und eigenen Themes unter `dir`.
+    fn setup_in(dir: &Path, cx: &mut TestAppContext) {
+        let paths = Paths::in_dir(dir);
         cx.update(|cx| {
             gpui_kit::init(cx);
             languages::init();
-            theme::init(theme::DEFAULT_THEME, cx);
+            settings::init(paths.settings_file(), cx);
+            crate::i18n::set(crate::i18n::Lang::De);
+            theme::init(paths.themes_dir(), cx);
             bind_keys(cx);
         });
     }
@@ -791,5 +815,185 @@ mod tests {
                 assert!(seen.insert(*key), "{key} doppelt ({})", command.label);
             }
         }
+    }
+
+    fn theme_name(cx: &mut VisualTestContext) -> String {
+        use gpui_kit::component::ActiveTheme as _;
+        cx.update(|_, cx| cx.theme().theme_name().to_string())
+    }
+
+    /// Ein Fenster, dessen Einstellungen und Themes unter `dir` liegen.
+    fn window_in<'a>(
+        dir: &Path,
+        cx: &'a mut TestAppContext,
+    ) -> (Entity<Rui>, &'a mut VisualTestContext) {
+        setup_in(dir, cx);
+        window(dir, vec![], cx)
+    }
+
+    #[gpui_kit::test]
+    fn theme_aus_den_einstellungen_und_hell_dunkel_erzwingen(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("config")).unwrap();
+        std::fs::write(
+            dir.path().join("config/settings.toml"),
+            "theme = \"Nord\"\nappearance = \"light\"\n",
+        )
+        .unwrap();
+        let (_rui, cx) = window_in(dir.path(), cx);
+        // Nord hat nur eine dunkle Ausprägung: Auch „hell“ zeigt sie.
+        assert_eq!(theme_name(cx), "Nord Dark");
+        cx.update(|_, cx| {
+            settings::update(cx, |s| s.theme = "Gruvbox".into()).unwrap();
+        });
+        cx.run_until_parked();
+        assert_eq!(theme_name(cx), "Gruvbox Light");
+        cx.update(|_, cx| {
+            settings::update(cx, |s| {
+                s.appearance = rui_core::settings::AppearanceSetting::Dark
+            })
+            .unwrap();
+        });
+        cx.run_until_parked();
+        assert_eq!(theme_name(cx), "Gruvbox Dark");
+        let saved = std::fs::read_to_string(dir.path().join("config/settings.toml")).unwrap();
+        assert!(saved.contains("theme = \"Gruvbox\""), "{saved}");
+        assert!(saved.contains("appearance = \"dark\""), "{saved}");
+    }
+
+    #[gpui_kit::test]
+    fn theme_auswahl_zeigt_vorschau_und_escape_stellt_zurueck(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (_rui, cx) = window_in(dir.path(), cx);
+        cx.update(|_, cx| {
+            settings::update(cx, |s| {
+                s.appearance = rui_core::settings::AppearanceSetting::Dark
+            })
+            .unwrap();
+        });
+        cx.run_until_parked();
+        assert_eq!(theme_name(cx), "Sage Dark");
+        cx.dispatch_action(super::SelectTheme);
+        cx.run_until_parked();
+        assert!(has_dialog(cx));
+        // Pfeil runter: das nächste Theme ist sofort zu sehen.
+        cx.simulate_keystrokes("down");
+        cx.run_until_parked();
+        assert_eq!(theme_name(cx), "Catppuccin Dark");
+        cx.simulate_keystrokes("down");
+        cx.run_until_parked();
+        assert_eq!(theme_name(cx), "Dracula Dark");
+        // Escape: zurück, nichts gespeichert.
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(!has_dialog(cx));
+        assert_eq!(theme_name(cx), "Sage Dark");
+        assert_eq!(cx.update(|_, cx| settings::get(cx).theme.clone()), "Sage");
+
+        // Suchen und Enter: übernommen und gespeichert.
+        cx.dispatch_action(super::SelectTheme);
+        cx.run_until_parked();
+        cx.simulate_input("tokyo");
+        cx.run_until_parked();
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert!(!has_dialog(cx));
+        assert_eq!(theme_name(cx), "Tokyo Night Dark");
+        assert_eq!(
+            cx.update(|_, cx| settings::get(cx).theme.clone()),
+            "Tokyo Night"
+        );
+        let saved = std::fs::read_to_string(dir.path().join("config/settings.toml")).unwrap();
+        assert!(saved.contains("theme = \"Tokyo Night\""), "{saved}");
+    }
+
+    #[gpui_kit::test]
+    fn eigenes_theme_aus_dem_konfigurationsordner(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let themes = dir.path().join("config/themes");
+        std::fs::create_dir_all(&themes).unwrap();
+        let sage = rui_core::theme::BUILTIN[0];
+        let mine = sage
+            .replace("name = \"Sage\"", "name = \"Mein Theme\"")
+            .replace("bg = \"#1b211c\"", "bg = \"#101010\"");
+        std::fs::write(themes.join("mein.toml"), &mine).unwrap();
+        std::fs::write(
+            dir.path().join("config/settings.toml"),
+            "theme = \"Mein Theme\"\nappearance = \"dark\"\n",
+        )
+        .unwrap();
+        let (_rui, cx) = window_in(dir.path(), cx);
+        use gpui_kit::component::ActiveTheme as _;
+        assert_eq!(theme_name(cx), "Mein Theme Dark");
+        assert_eq!(
+            cx.update(|_, cx| cx.theme().background),
+            gpui_kit::rgb(0x101010).into()
+        );
+        // Datei geändert: nach dem Neuladen gilt die neue Farbe.
+        std::fs::write(
+            themes.join("mein.toml"),
+            mine.replace("bg = \"#101010\"", "bg = \"#202020\""),
+        )
+        .unwrap();
+        cx.update(|_, cx| theme::reload(cx));
+        assert_eq!(
+            cx.update(|_, cx| cx.theme().background),
+            gpui_kit::rgb(0x202020).into()
+        );
+        // Datei weg: zurück auf Sage, ohne Absturz.
+        std::fs::remove_file(themes.join("mein.toml")).unwrap();
+        cx.update(|_, cx| theme::reload(cx));
+        assert_eq!(theme_name(cx), "Sage Dark");
+    }
+
+    #[gpui_kit::test]
+    fn einstellungen_gelten_sofort_fuer_alle_tabs(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (rui, cx) = window_in(dir.path(), cx);
+        cx.simulate_keystrokes(&key("cmd-t"));
+        assert_eq!(tab_count(&rui, cx), 2);
+        assert!(cx.update(|_, cx| rui.read(cx).tabs.iter().all(|t| t.wrap)));
+        cx.update(|_, cx| settings::update(cx, |s| s.word_wrap = false).unwrap());
+        cx.run_until_parked();
+        assert!(cx.update(|_, cx| rui.read(cx).tabs.iter().all(|t| !t.wrap)));
+        // Umbruch per Kürzel landet in den Einstellungen.
+        cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+            "ctrl-z"
+        } else {
+            "alt-z"
+        });
+        cx.run_until_parked();
+        assert!(cx.update(|_, cx| settings::get(cx).word_wrap));
+        assert!(cx.update(|_, cx| rui.read(cx).tabs.iter().all(|t| t.wrap)));
+        // Tabbreite 2 mit Leerzeichen: Tab fügt zwei Leerzeichen ein.
+        cx.update(|_, cx| settings::update(cx, |s| s.tab_size = 2).unwrap());
+        cx.run_until_parked();
+        cx.simulate_keystrokes("tab");
+        assert_eq!(text(&rui, cx), "  ");
+    }
+
+    #[gpui_kit::test]
+    fn notizen_ordner_und_endung_aus_den_einstellungen(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (rui, cx) = window_in(dir.path(), cx);
+        let other = dir.path().join("anderswo");
+        let o = other.clone();
+        cx.update(|_, cx| {
+            settings::update(cx, |s| {
+                s.notes_folder = Some(o);
+                s.note_extension = rui_core::settings::NoteExtension::Txt;
+            })
+            .unwrap()
+        });
+        cx.run_until_parked();
+        cx.simulate_input("Notiz");
+        settle(cx);
+        let files: Vec<_> = std::fs::read_dir(&other)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        assert_eq!(files.len(), 1, "{files:?}");
+        assert!(files[0].extension().is_some_and(|e| e == "txt"));
+        assert!(cx.update(|_, cx| rui.read(cx).paths.notes_dir == other));
     }
 }

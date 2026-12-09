@@ -1,15 +1,21 @@
 //! Bildet Ruis Paletten (`rui_core::theme`) auf das Theme von gpui-kit ab.
 //!
-//! gpui-kit hat schon eine Theme-Registry mit JSON-Themes (Zed-Format), die
-//! alle Komponenten und der Editor lesen. Rui baut sie nicht nach, sondern
-//! erzeugt pro Palette ein solches JSON-Theme und lädt es dort hinein. Rollen,
+//! gpui-kit liest seine Farben aus JSON-Themes (Zed-Format), die alle
+//! Komponenten und der Editor verstehen. Rui baut das nicht nach, sondern
+//! erzeugt pro Palette ein solches Theme und setzt es als helles bzw.
+//! dunkles Theme von gpui-kit. Rollen,
 //! die gpui-kit braucht, die Palette aber nicht kennt (Hover, Scrollbalken),
 //! werden hier aus den Rollen abgeleitet – nirgends steht eine feste Farbe.
 //!
 //! Die App liest Farben danach nur noch über `cx.theme()`.
 
-use gpui_kit::component::{Theme, ThemeMode, ThemeRegistry};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::{Duration, SystemTime};
+
+use gpui_kit::component::{Theme, ThemeConfig, ThemeMode};
 use gpui_kit::{App, Window, WindowAppearance};
+use rui_core::settings::{AppearanceSetting, OMARCHY_THEME};
 use rui_core::theme::{Appearance, Palette, ThemeFamily, mix, with_alpha};
 use serde_json::{Value, json};
 
@@ -174,6 +180,7 @@ pub fn theme_config(family: &ThemeFamily, appearance: Appearance, p: &Palette) -
 }
 
 /// Ein ganzes gpui-kit-`ThemeSet` (JSON) zu einem Rui-Theme.
+#[cfg(test)]
 pub fn theme_set(family: &ThemeFamily) -> Value {
     json!({
         "name": family.name,
@@ -185,47 +192,108 @@ pub fn theme_set(family: &ThemeFamily) -> Value {
     })
 }
 
-/// Das aktive Theme (Name der Familie). Ein `Global`, damit Statusleiste
-/// und spätere Einstellungen es lesen können.
-#[allow(dead_code)] // Gelesen ab Etappe 3 (Theme-Wechsel).
-pub struct ActiveTheme {
-    pub family: ThemeFamily,
+/// Alle Themes, die Rui gerade kennt: eingebaute, eigene aus dem
+/// Konfigurationsordner und – unter Omarchy – das aktive Omarchy-Theme.
+pub struct Themes {
+    pub families: Vec<ThemeFamily>,
+    /// Kaputte eigene Themes (Datei: Grund).
+    pub errors: Vec<String>,
+    /// Ordner der eigenen Themes.
+    pub dir: PathBuf,
+    /// Name des Themes, das gerade angewendet ist (auch in der Vorschau).
+    pub active: String,
 }
 
-impl gpui_kit::Global for ActiveTheme {}
+impl gpui_kit::Global for Themes {}
 
-/// Lädt die eingebauten Themes in gpui-kits Registry, aktiviert `name` und
-/// folgt danach dem System (hell/dunkel).
-pub fn init(name: &str, cx: &mut App) {
-    let families = rui_core::theme::builtin();
-    let registry = ThemeRegistry::global_mut(cx);
-    for family in &families {
-        let json = theme_set(family).to_string();
-        if let Err(e) = registry.load_themes_from_str(&json) {
-            eprintln!("Theme {:?} nicht geladen: {e}", family.name);
-        }
+impl Themes {
+    pub fn find(&self, name: &str) -> Option<&ThemeFamily> {
+        self.families.iter().find(|f| f.name == name)
     }
-    let family = families
-        .into_iter()
-        .find(|f| f.name == name)
-        .or_else(|| rui_core::theme::builtin().into_iter().next())
-        .expect("mindestens ein eingebautes Theme");
-    activate(family, cx);
 }
 
-/// Setzt `family` für hell und dunkel und wendet es nach System-Hell/Dunkel an.
-pub fn activate(family: ThemeFamily, cx: &mut App) {
-    let registry = ThemeRegistry::global(cx);
-    let light = family.palette(Appearance::Light).0;
-    let dark = family.palette(Appearance::Dark).0;
-    let light = registry
-        .themes()
-        .get(family.variant_name(light).as_str())
-        .cloned();
-    let dark = registry
-        .themes()
-        .get(family.variant_name(dark).as_str())
-        .cloned();
+/// Liest alle Themes neu ein: eingebaute, eigene, Omarchy.
+fn load(dir: &Path) -> (Vec<ThemeFamily>, Vec<String>) {
+    let (own, errors) = rui_core::theme::load_dir(dir);
+    let mut families = rui_core::theme::merge(rui_core::theme::builtin(), own);
+    if let Some((_, colors)) = rui_core::omarchy::current_for_user() {
+        let sage = families[0].clone();
+        families.retain(|f| f.name != OMARCHY_THEME);
+        families.push(rui_core::omarchy::theme(&colors, &sage));
+    }
+    (families, errors)
+}
+
+/// Lädt die Themes und wendet das aus den Einstellungen an. Danach folgt
+/// Rui dem System (hell/dunkel), eigenen Themes und Omarchy live.
+pub fn init(dir: PathBuf, cx: &mut App) {
+    let (families, errors) = load(&dir);
+    for e in &errors {
+        eprintln!("Theme nicht geladen: {e}");
+    }
+    cx.set_global(Themes {
+        families,
+        errors,
+        dir,
+        active: String::new(),
+    });
+    apply(cx);
+    watch(cx);
+    // Theme oder Hell/Dunkel in den Einstellungen geändert: anwenden.
+    let mut last = crate::settings::get(cx).clone();
+    cx.observe_global::<crate::settings::AppSettings>(move |cx| {
+        let now = crate::settings::get(cx);
+        if (&now.theme, now.appearance) != (&last.theme, last.appearance) {
+            last = now.clone();
+            apply(cx);
+        }
+    })
+    .detach();
+}
+
+/// Liest die Themes neu ein (eigene Datei geändert, Omarchy gewechselt)
+/// und wendet das eingestellte wieder an.
+pub fn reload(cx: &mut App) {
+    let dir = cx.global::<Themes>().dir.clone();
+    let (families, errors) = load(&dir);
+    let themes = cx.global_mut::<Themes>();
+    themes.families = families;
+    themes.errors = errors;
+    apply(cx);
+}
+
+/// Wendet Theme und Hell/Dunkel aus den Einstellungen an.
+pub fn apply(cx: &mut App) {
+    let name = crate::settings::get(cx).theme.clone();
+    show(&name, cx);
+}
+
+/// Zeigt `name` an, ohne die Einstellung zu ändern (Vorschau). Ein
+/// unbekannter Name fällt auf Sage zurück.
+pub fn show(name: &str, cx: &mut App) {
+    let themes = cx.global::<Themes>();
+    let family = themes
+        .find(name)
+        .or_else(|| themes.find(DEFAULT_THEME))
+        .unwrap_or(&themes.families[0])
+        .clone();
+    let configs: Vec<(Appearance, ThemeConfig)> = family
+        .variants()
+        .filter_map(|(appearance, p)| {
+            serde_json::from_value(theme_config(&family, appearance, p))
+                .map_err(|e| eprintln!("Theme {:?}: {e}", family.name))
+                .ok()
+                .map(|c| (appearance, c))
+        })
+        .collect();
+    let config = |wanted: Appearance| {
+        let (appearance, _) = family.palette(wanted);
+        configs
+            .iter()
+            .find(|(a, _)| *a == appearance)
+            .map(|(_, c)| Rc::new(c.clone()))
+    };
+    let (light, dark) = (config(Appearance::Light), config(Appearance::Dark));
     {
         let theme = Theme::global_mut(cx);
         if let Some(light) = light {
@@ -235,19 +303,24 @@ pub fn activate(family: ThemeFamily, cx: &mut App) {
             theme.dark_theme = dark;
         }
     }
-    cx.set_global(ActiveTheme { family });
+    cx.global_mut::<Themes>().active = family.name.clone();
     sync(None, cx);
 }
 
-/// Wendet hell/dunkel nach dem System an (bzw. nach dem Fenster).
+/// Wendet hell/dunkel an: nach der Einstellung, bei „System“ nach dem
+/// Fenster bzw. dem System.
 pub fn sync(window: Option<&mut Window>, cx: &mut App) {
-    let appearance = window
+    let system = window
         .as_ref()
         .map(|w| w.appearance())
         .unwrap_or_else(|| cx.window_appearance());
-    let mode = match appearance {
-        WindowAppearance::Dark | WindowAppearance::VibrantDark => ThemeMode::Dark,
-        _ => ThemeMode::Light,
+    let mode = match crate::settings::get(cx).appearance {
+        AppearanceSetting::Light => ThemeMode::Light,
+        AppearanceSetting::Dark => ThemeMode::Dark,
+        AppearanceSetting::System => match system {
+            WindowAppearance::Dark | WindowAppearance::VibrantDark => ThemeMode::Dark,
+            _ => ThemeMode::Light,
+        },
     };
     // Für Bildschirmfotos und Tests: `RUI_APPEARANCE=dark|light` erzwingt.
     let mode = match std::env::var("RUI_APPEARANCE").as_deref() {
@@ -256,6 +329,54 @@ pub fn sync(window: Option<&mut Window>, cx: &mut App) {
         _ => mode,
     };
     Theme::change(mode, window, cx);
+}
+
+/// Wie oft Rui nachsieht, ob sich eigene Themes oder das Omarchy-Theme
+/// geändert haben. Ein paar `stat`-Aufrufe – kein spürbarer Aufwand.
+const WATCH_INTERVAL: Duration = Duration::from_millis(1500);
+
+/// Fingerabdruck von allem, was ein Neuladen nötig macht: die Dateien im
+/// Theme-Ordner (Name, Grösse, Zeit) und das aktive Omarchy-Theme.
+fn fingerprint(dir: &Path) -> Vec<(PathBuf, u64, Option<SystemTime>)> {
+    let stat = |p: PathBuf| {
+        let meta = std::fs::metadata(&p).ok();
+        let len = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+        let modified = meta.and_then(|m| m.modified().ok());
+        (p, len, modified)
+    };
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map(|e| e.filter_map(|e| e.ok().map(|e| e.path())).collect())
+        .unwrap_or_default();
+    files.sort();
+    let mut print: Vec<_> = files.into_iter().map(stat).collect();
+    if let Some(home) = dirs::home_dir() {
+        let state = rui_core::omarchy::state_dir(&home);
+        print.push(stat(state.join("theme.name")));
+        // Omarchy ersetzt beim Wechsel den Link `theme` – auch das zählt.
+        print.push(stat(state.join("theme/colors.toml")));
+    }
+    print
+}
+
+/// Beobachtet eigene Themes und Omarchy, lädt bei Änderung neu.
+fn watch(cx: &mut App) {
+    let dir = cx.global::<Themes>().dir.clone();
+    cx.spawn(async move |cx| {
+        let mut last = fingerprint(&dir);
+        loop {
+            cx.background_executor().timer(WATCH_INTERVAL).await;
+            let d = dir.clone();
+            let now = cx
+                .background_executor()
+                .spawn(async move { fingerprint(&d) })
+                .await;
+            if now != last {
+                last = now;
+                cx.update(reload);
+            }
+        }
+    })
+    .detach();
 }
 
 #[cfg(test)]

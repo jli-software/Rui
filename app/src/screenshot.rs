@@ -4,7 +4,7 @@
 //! Textur und speichert sie, dann beendet sich Rui. Das geht auch bei
 //! gesperrtem Bildschirm oder über eine Fernverbindung, wo macOS keine
 //! Bilder liefert. `RUI_APPEARANCE=dark|light` wählt hell oder dunkel,
-//! `RUI_SHOT_ACTION=unsaved|goto|search|quickopen|rename` öffnet vorher
+//! `RUI_SHOT_ACTION=unsaved|goto|search|quickopen|rename|theme` öffnet vorher
 //! einen Dialog. Ohne `RUI_CONFIG_DIR` läuft Rui dabei in einem leeren
 //! Ordner (keine echte Sitzung).
 
@@ -37,6 +37,7 @@ pub fn after_open(
                         "search" => window.dispatch_action(Box::new(crate::ShowSearch), cx),
                         "quickopen" => window.dispatch_action(Box::new(crate::QuickOpen), cx),
                         "rename" => this.start_rename(window, cx),
+                        "theme" => window.dispatch_action(Box::new(crate::SelectTheme), cx),
                         _ => {}
                     })
                 })?;

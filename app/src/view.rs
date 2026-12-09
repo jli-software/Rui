@@ -12,7 +12,10 @@ use rui_core::document::{self, Document};
 use rui_core::language::Language;
 use rui_core::session::Paths;
 
+use crate::i18n::t;
+use crate::settings::AppSettings;
 use crate::{START, ToggleWrap, epoch_ms, scroll_bench, theme, vim};
+use rui_core::settings::Settings;
 
 /// Ab dieser Grösse startet eine Datei ohne Zeilenumbruch: Der Umbruch
 /// misst jede Zeile, bei 50 MB kostet das ~3 s beim Öffnen.
@@ -57,8 +60,8 @@ pub struct Rui {
     pub(crate) active: usize,
     pub(crate) next_id: u64,
     pub(crate) paths: Paths,
-    /// Zeilenumbruch gewünscht (Einstellung, gilt für neue Tabs).
-    pub(crate) wrap_pref: bool,
+    /// Die Einstellungen, die zuletzt auf die Tabs angewendet wurden.
+    applied: Settings,
     pub(crate) message: SharedString,
     pub(crate) vim: Option<vim::Vim>,
     /// Beenden ist bestätigt: Das Schliessen des Fensters nicht mehr aufhalten.
@@ -86,6 +89,10 @@ impl Rui {
         // Hell/Dunkel des Systems live übernehmen.
         let appearance =
             cx.observe_window_appearance(window, |_, window, cx| theme::sync(Some(window), cx));
+        // Geänderte Einstellungen sofort auf alle Tabs anwenden.
+        let prefs = cx.observe_global_in::<AppSettings>(window, |this, window, cx| {
+            this.apply_settings(window, cx)
+        });
         // Fenster schliessen: Sitzung sichern, nur wenn das scheitert fragen.
         let weak = cx.entity().downgrade();
         window.on_window_should_close(cx, move |window, cx| {
@@ -106,7 +113,7 @@ impl Rui {
             active: 0,
             next_id: 1,
             paths,
-            wrap_pref: true,
+            applied: crate::settings::get(cx).clone(),
             message: SharedString::default(),
             vim,
             quitting: false,
@@ -115,8 +122,15 @@ impl Rui {
             session_save: None,
             title: String::new(),
             measured: false,
-            _subscriptions: vec![appearance, intercept],
+            _subscriptions: vec![appearance, prefs, intercept],
         };
+        if let Some(e) = cx.global::<AppSettings>().error.clone() {
+            this.message = format!(
+                "{}: {e}",
+                t("Settings not read", "Einstellungen nicht gelesen")
+            )
+            .into();
+        }
         this.restore_session(window, cx);
         for path in open {
             this.open_path(path, window, cx);
@@ -149,18 +163,54 @@ impl Rui {
         self.editor().update(cx, |s, cx| s.focus(window, cx));
     }
 
+    /// Schaltet den Umbruch im aktiven Tab um und merkt ihn als
+    /// Einstellung für alle Tabs (grosse Dateien bleiben ohne).
     fn toggle_wrap(&mut self, _: &ToggleWrap, window: &mut Window, cx: &mut Context<Self>) {
         let wrap = !self.tab().wrap;
-        self.wrap_pref = wrap;
         self.tab_mut().wrap = wrap;
         self.editor()
             .update(cx, |s, cx| s.set_soft_wrap(wrap, window, cx));
         self.message = if wrap {
-            "Zeilenumbruch an"
+            t("Word wrap on", "Zeilenumbruch an")
         } else {
-            "Zeilenumbruch aus"
+            t("Word wrap off", "Zeilenumbruch aus")
         }
         .into();
+        if let Err(e) = crate::settings::update(cx, |s| s.word_wrap = wrap) {
+            self.message = e.into();
+        }
+        cx.notify();
+    }
+
+    /// Überträgt geänderte Einstellungen auf alle offenen Tabs.
+    pub(crate) fn apply_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let now = crate::settings::get(cx).clone();
+        let before = std::mem::replace(&mut self.applied, now.clone());
+        if now.notes_folder != before.notes_folder && std::env::var_os("RUI_NOTES_DIR").is_none() {
+            self.paths.notes_dir = now
+                .notes_folder
+                .clone()
+                .unwrap_or_else(Paths::default_notes_dir);
+        }
+        let active = self.active;
+        for (ix, tab) in self.tabs.iter_mut().enumerate() {
+            let editor = tab.editor.clone();
+            if now.line_numbers != before.line_numbers {
+                editor.update(cx, |s, cx| s.set_line_number(now.line_numbers, window, cx));
+            }
+            if (now.tab_size, now.insert_spaces) != (before.tab_size, before.insert_spaces) {
+                editor.update(cx, |s, cx| s.set_tab_size(crate::tabs::tab_size(&now), cx));
+            }
+            if now.word_wrap != before.word_wrap && tab.wrap != now.word_wrap {
+                // Grosse Dateien bekommen den Umbruch nur, wenn sie gerade
+                // offen sind – dann hat ihn jemand bewusst eingeschaltet.
+                let big = editor.read(cx).text().len() > WRAP_LIMIT_BYTES;
+                if !now.word_wrap || !big || ix == active {
+                    tab.wrap = now.word_wrap;
+                    editor.update(cx, |s, cx| s.set_soft_wrap(now.word_wrap, window, cx));
+                }
+            }
+        }
         cx.notify();
     }
 
@@ -411,6 +461,21 @@ impl Rui {
     }
 }
 
+impl Rui {
+    /// Der Editor des aktiven Tabs mit Schrift und Grösse aus den
+    /// Einstellungen.
+    fn render_editor(&self, cx: &App) -> impl IntoElement {
+        let prefs = crate::settings::get(cx);
+        Editor::new(self.editor())
+            .bordered(false)
+            .h_full()
+            .text_size(px(prefs.font_size))
+            .when(!prefs.font_family.trim().is_empty(), |e| {
+                e.font_family(SharedString::from(prefs.font_family.trim().to_string()))
+            })
+    }
+}
+
 /// Eine Zeile mit Abstand, vertikal mittig.
 fn h_row() -> Div {
     div().flex().flex_row().items_center().gap_2()
@@ -464,6 +529,7 @@ impl Render for Rui {
             .on_action(cx.listener(Self::on_open))
             .on_action(cx.listener(Self::on_quick_open))
             .on_action(cx.listener(Self::on_show_search))
+            .on_action(cx.listener(Self::on_select_theme))
             .on_action(cx.listener(Self::on_save))
             .on_action(cx.listener(Self::on_save_as))
             .on_action(cx.listener(Self::on_close_tab))
@@ -475,12 +541,7 @@ impl Render for Rui {
             .on_action(cx.listener(Self::on_quit))
             .on_action(cx.listener(Self::toggle_wrap))
             .when(show_tabs, |d| d.child(self.render_tabs(cx)))
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .child(Editor::new(self.editor()).bordered(false).h_full()),
-            )
+            .child(div().flex_1().min_h_0().child(self.render_editor(cx)))
             .child(self.render_status(cx))
     }
 }
